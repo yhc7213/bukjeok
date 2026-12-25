@@ -1,7 +1,7 @@
 // 북적 — the screen: buttons, lists, saving, and the loop that runs the alley.
 import * as C from './core.js';
-import { Scene, iconURL, ownerURL, stallBox, themeOf, DISPLAY, talePic, keepURL, capURL } from './render.js';
-import { TALES, taleCall, NEIGHBOURS, neighbourCall } from './tales.js';
+import { Scene, iconURL, ownerURL, stallBox, themeOf, DISPLAY, talePic, keepURL, capURL, gateScene, cutPic } from './render.js';
+import { TALES, taleCall, NEIGHBOURS, neighbourCall, LEDGER } from './tales.js';
 import { OWNER, WELCOME, arriveLines, chatter, epilogue, CANVAS_TEXT, FINDS, RARE_SAY, POKES } from './story.js';
 import { sfx, setMuted, unlock } from './audio.js';
 import { Ads } from './ads.js';
@@ -76,6 +76,7 @@ function showModal({ title, lines = [], big = '', buttons, owner = '', bill = nu
   sheet.replaceChildren();
   sheet.classList.toggle('talk', !!owner && !pic);
   sheet.classList.toggle('pictured', !!pic);
+  sheet.classList.remove('comic', 'ledger-page');
   if (pic) {
     const img = el('img', 'scene-pic'); img.src = pic; img.alt = '';
     sheet.append(img);
@@ -135,14 +136,28 @@ function celebrate(i, text) {
   scene.float(b.x + b.w / 2, b.y - 6, text, '#fffaf0', 16, 14);
 }
 
+// Why this trade, here: three panels shown when a stall first opens (and again from its picture in the list).
+function showOpening(i, again = false) {
+  const here = C.alleyOf(g), shop = C.shopOf(g, i), page = el('div', 'cuts');
+  shop.cut.forEach(([kind, text], n) => {
+    const f = el('figure', 'cut'), img = el('img');
+    img.src = cutPic(here.id, i, kind, g.seenEnd); img.alt = '';
+    f.append(img, el('span', 'cut-n', String(n + 1)), el('figcaption', '', text));
+    page.append(f);
+  });
+  showModal({ kicker: `${here.name} · 개업 이야기`, title: `${shop.name} 가게를 열며`, lines: [page], buttons: [{ label: again ? '닫기' : '장사 시작!', primary: true }] });
+  $('sheet').classList.add('comic');
+}
+
 function act(name, arg) {
   let ok = false;
+  if (name === 'cut') { showOpening(Number(arg), true); return true; }
   if (name === 'taste') {
     const i = Number(arg), plan = tastePlan(i), before = C.miles(g.stalls[i].taste);
     if (plan.ok) { for (let k = 0; k < plan.n; k++) C.buyTaste(g, i); ok = true; }
     if (ok && C.miles(g.stalls[i].taste) > before) {
       celebrate(i, '가격 2배!');
-      toast(`${C.STALLS[i].name}: ${C.tierName(g.stalls[i].taste)} · 가격 2배, 손님도 더 몰려요`, 'gold');
+      toast(`${C.stallName(g, i)}: ${C.tierName(g.stalls[i].taste)} · 가격 2배, 손님도 더 몰려요`, 'gold');
       sfx.mile();
     } else if (ok) sfx.buy();
   } else if (name === 'speed') {
@@ -152,7 +167,7 @@ function act(name, arg) {
   } else if (name === 'open') {
     const i = Number(arg);
     ok = C.buyOpen(g, i);
-    if (ok) { celebrate(i, '개업!'); toast(`${C.STALLS[i].name} 가게를 열었어요`, 'gold'); scene.say('개업 축하해요!'); sfx.open(); scene.selected = i; }
+    if (ok) { celebrate(i, '개업!'); toast(`${C.stallName(g, i)} 가게를 열었어요`, 'gold'); scene.say('개업 축하해요!'); sfx.open(); scene.selected = i; if (C.lapOf(g) === 1) showOpening(i); }
   } else if (name === 'up') {
     ok = C.buyUp(g, arg); if (ok) sfx.buy();
   } else if (name === 'move') {
@@ -169,6 +184,10 @@ function act(name, arg) {
     ok = claimErrands(); if (!ok) sfx.deny(); return ok;
   } else if (name === 'swap') {
     swapErrand(Number(arg)); return true;
+  } else if (name === 'ledger') {
+    const n = Number(arg);
+    if (n === C.ledgerReady(g)) showLedger(n); else if (n <= g.ledger) showLedger(n, true); else return false;
+    return true;
   } else if (name === 'tale') {
     const [id, k] = String(arg).split('|');
     openTale(person(id, Number(k))); return true;
@@ -266,7 +285,26 @@ function person(alleyId, k = -1) {
   };
 }
 const chapterName = (P, n) => (P.main && n === P.max ? '뒷이야기' : `${n}장`);
-const anyTale = () => C.storyReady(g) || C.sideReady(g, 0) || C.sideReady(g, 1);
+const anyTale = () => C.storyReady(g) || C.sideReady(g, 0) || C.sideReady(g, 1) || C.ledgerReady(g);
+
+// A page of the owner's own story: the back of her ledger, in her words.
+const PAGE = ['첫째', '둘째', '셋째', '넷째', '다섯째', '여섯째', '일곱째', '여덟째'];
+function showLedger(n, again = false) {
+  const L = LEDGER[n - 1];
+  showModal({
+    pic: talePic(L.alley, { folk: false, owner: L.o, prop: L.p, cast: L.cast, gold: g.seenEnd, xmas: scene.xmas }),
+    kicker: `${OWNER}의 장부 · ${PAGE[n - 1]} 장`, title: L.title,
+    lines: L.say.map((text) => { const p = el('p', 'line n ledger'); p.append(el('span', '', text)); return p; }),
+    buttons: [{ label: again ? '덮기' : '장부 덮기', primary: true, run: () => {
+      if (again) return;
+      const got = C.readLedger(g);
+      if (!got) return;
+      save(); refresh(); sfx.goal();
+      toast(`장부 ${PAGE[n - 1]} 장 · +${C.fmt(got.reward)}`, 'gold');
+    } }],
+  });
+  $('sheet').classList.add('ledger-page');
+}
 
 function taleLines(P, beat) {
   return beat.say.map(([who, text]) => {
@@ -527,10 +565,11 @@ function buildStalls(list) {
     if (!s.open && !C.canOpen(g, i) && !(i > 0 && C.canOpen(g, i - 1))) return;   // show one teaser past the next stall
     const card = el('article', 'card');
     card.dataset.stall = i;
-    const ico = el('img', 'ico'); ico.src = iconURL(i); ico.alt = '';
+    const ico = el('img', 'ico'); ico.src = iconURL(i, C.alleyOf(g).id); ico.alt = '';
+    if (s.open) { ico.classList.add('tap'); ico.dataset.act = 'cut'; ico.dataset.arg = i; }
     const info = el('div', 'info');
     const title = el('div', 'title');
-    const name = el('b', '', def.name), tier = el('span', 'tier'), warn = el('span', 'warn');
+    const name = el('b', '', C.stallName(g, i)), tier = el('span', 'tier'), warn = el('span', 'warn');
     title.append(name, tier, warn);
     const sub = el('div', 'sub');
     info.append(title, sub);
@@ -557,7 +596,7 @@ function buildStalls(list) {
     } else {
       card.classList.add('dim');
       tier.textContent = '잠김';
-      sub.textContent = `${C.STALLS[i - 1].name} 가게를 먼저 열어요`;
+      sub.textContent = `${C.stallName(g, i - 1)} 가게를 먼저 열어요`;
     }
     refs.cards.push(r);
     list.append(card);
@@ -756,6 +795,20 @@ function buildBook(list) {
     list.append(box);
   }
 
+  const ledger = el('section', 'book'), nowPage = C.ledgerReady(g);
+  ledger.append(head(`${OWNER}의 장부`, `${g.ledger}/${LEDGER.length}장`)[0],
+    el('p', 'book-note', '장부 뒷장에 사장님이 적어 둔 자기 이야기예요. 골목마다 한 장씩, 가게를 네 곳 열면 적혀요.'));
+  const pages = el('div', 'ledger-grid');
+  LEDGER.forEach((L, k) => {
+    const n = k + 1, known = n <= g.ledger || n === nowPage;
+    const cell = el(known ? 'button' : 'div', `ledger-cell${known ? '' : ' unmet'}${n === nowPage ? ' new' : ''}`);
+    if (known) { cell.dataset.act = 'ledger'; cell.dataset.arg = n; }
+    cell.append(el('span', '', `${n}장`), el('b', '', n === nowPage ? '새로 적음' : known ? L.title : '빈 장'));
+    pages.append(cell);
+  });
+  ledger.append(pages);
+  list.append(ledger);
+
   const folks = el('section', 'book');
   const met = C.ALLEYS.reduce((sum, a) => sum + [-1, 0, 1].filter((k) => person(a.id, k).at > 0).length, 0);
   folks.append(head('골목 사람들', `${met}/${C.ALLEYS.length * 3}명 · 수입 +${pct(C.keepMult(g) * C.presentMult(g) - 1)}`)[0],
@@ -844,7 +897,7 @@ function updateBook() {
 
 function refreshList() {
   const key = tab === 'stalls' ? `s:${g.alley}:${g.stalls.map((s) => (s.open ? 1 : 0)).join('')}`
-    : tab === 'book' ? `book:${g.quest.day}${g.quest.list.map((q) => q.id + (q.done ? 1 : 0)).join('')}${g.quest.all}:${g.found.length}:${g.daily.day}:${today()}:${Ads.ready}:${g.alley}:${C.storyReady(g)}${C.sideReady(g, 0)}${C.sideReady(g, 1)}:${Object.values(g.story).join('')}:${Object.values(g.side).join('')}:${g.caps.length}` : `${tab}:${g.alley}`;
+    : tab === 'book' ? `book:${g.quest.day}${g.quest.list.map((q) => q.id + (q.done ? 1 : 0)).join('')}${g.quest.all}:${g.found.length}:${g.daily.day}:${today()}:${Ads.ready}:${g.alley}:${C.storyReady(g)}${C.sideReady(g, 0)}${C.sideReady(g, 1)}${C.ledgerReady(g)}${g.ledger}:${Object.values(g.story).join('')}:${Object.values(g.side).join('')}:${g.caps.length}` : `${tab}:${g.alley}`;
   const list = $('list');
   if (key !== listKey) {
     listKey = key;
@@ -867,7 +920,7 @@ function refresh() {
   $('moveBadge').hidden = !C.canMove(g);
 
   const goal = C.currentGoal(g), p = C.goalProgress(g, goal);
-  $('goalText').textContent = C.goalText(goal);
+  $('goalText').textContent = C.goalText(goal, g);
   $('goalFill').style.width = `${(100 * p.cur) / p.need}%`;
   $('goalReward').textContent = p.done ? `받기 +${C.fmt(C.goalReward(g, goal))}` : `${Math.floor(p.cur).toLocaleString('ko-KR')}/${p.need.toLocaleString('ko-KR')}`;
   $('goal').classList.toggle('done', p.done);
@@ -899,7 +952,7 @@ function runButton(b) {
 $('list').addEventListener('pointerdown', (e) => {
   const b = e.target.closest('[data-act]');
   stopRepeat();
-  if (!b || ['move', 'open', 'daily', 'ad', 'share', 'tale', 'quest', 'questall', 'swap'].includes(b.dataset.act)) return;
+  if (!b || ['move', 'open', 'daily', 'ad', 'share', 'tale', 'quest', 'questall', 'swap', 'cut', 'ledger'].includes(b.dataset.act)) return;
   repeat = { b, x: e.clientX, y: e.clientY, held: false, timer: 0, loop: 0 };
   repeat.timer = setTimeout(() => {
     if (!repeat) return;
@@ -960,7 +1013,7 @@ $('scene').addEventListener('pointerdown', (e) => {
     if (tab !== 'stalls') setTab('stalls');
   } else if (C.canOpen(g, i)) {
     if (g.coins >= C.openCost(i)) act('open', i);
-    else { sfx.deny(); toast(`${C.STALLS[i].name} 임대료까지 ${C.fmt(C.openCost(i) - g.coins)} 남았어요`); }
+    else { sfx.deny(); toast(`${C.stallName(g, i)} 임대료까지 ${C.fmt(C.openCost(i) - g.coins)} 남았어요`); }
     if (tab !== 'stalls') setTab('stalls');
   } else return;
   refresh();
@@ -1062,6 +1115,7 @@ let talkClock = 9;        // seconds until the owner next says something
 const events = [];
 
 // One step of everything: the rules, the sounds and bubbles they set off, and the drawing.
+let ledgerCalled = 0;
 let taleCalled = '', taleWas = { alley: 0, ready: [0, 0, 0] };
 function advance(dt) {
   events.length = 0;
@@ -1083,6 +1137,11 @@ function advance(dt) {
     const was = taleWas.alley === g.alley ? taleWas.ready : [0, 0, 0], k = ready.findIndex((n, i) => n && n !== was[i]), here = C.alleyOf(g).id;
     taleWas = { alley: g.alley, ready };
     if (k >= 0 && $('modal').hidden) { scene.say(k ? neighbourCall(NEIGHBOURS[here][k - 1]) : taleCall(here), 4.4); sfx.find(); talkClock = Math.max(talkClock, 8); }
+  }
+  const page = C.ledgerReady(g);
+  if (page !== ledgerCalled) {
+    if (page && $('modal').hidden && !scene.owner.say) { ledgerCalled = page; scene.say('장부에 적을 게 생겼어요', 4.4); sfx.find(); talkClock = Math.max(talkClock, 8); }
+    else if (!page) ledgerCalled = 0;
   }
   talkClock -= dt;
   if (talkClock <= 0) {
@@ -1118,21 +1177,49 @@ const loaded = load();
 g = loaded.state;
 setSound();
 refresh();
-if (loaded.fresh) {
+// What greets the player once the gate has lifted.
+function greet() {
+ if (loaded.fresh) {
   showModal({
     owner: 'smile',
     title: '북적에 오신 걸 환영해요',
     lines: [...WELCOME, el('p', '', '위쪽 쪽지에 적힌 목표를 따라가면 금방 익힐 수 있어요.')],
     buttons: [{ label: '장사 시작', primary: true, run: () => { unlock(); scene.cheer(); } }],
   });
-} else if (C.storyDone(g) && !g.seenEnd) {
+ } else if (C.storyDone(g) && !g.seenEnd) {
   showEpilogue();
-} else if (loaded.at) {
+ } else if (loaded.at) {
   comeBack((Date.now() - loaded.at) / 1000);
+ }
+}
+
+// The gate: the game runs behind it, and it lifts on the first tap, which also lets the sound start.
+// A plain "?sandbox" skips it.
+function openGate() {
+  const gate = $('title');
+  if (!gate) return;
+  gate.classList.add('up');
+  setTimeout(() => { gate.remove(); greet(); }, 520);
+}
+if (sandbox && !loaded.fresh) { $('title').remove(); greet(); } else {
+  const here = C.alleyOf(g), lap = C.lapOf(g), go = $('titleGo');
+  const met = [here.id, ...C.ALLEYS.map((a) => a.id).filter((id) => id !== here.id)].flatMap((id) => [id, C.sideId(id, 0), C.sideId(id, 1)])
+    .filter((who) => (who.includes('-') ? g.side[who] : g.story[who]) > 0);
+  const d = new Date();
+  const paintGate = gateScene($('titlePic'), { cast: met, gold: g.seenEnd, xmas: d.getMonth() === 11 && d.getDate() >= 24 && d.getDate() <= 25 });
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const gateTick = (ms) => { if (!$('title')) return; paintGate(still ? 0.3 : ms / 1000); if (!still) requestAnimationFrame(gateTick); };
+  gateTick(0); requestAnimationFrame(gateTick);
+  $('titlePic').classList.add('on');
+  if (!loaded.fresh) $('titleNote').textContent = `${here.name}${lap > 1 ? ` · ${lap}바퀴째` : ''}${met.length ? ` · 만난 사람 ${met.length}명` : ''}`;
+  const ready = () => { if (!go.disabled) return; go.disabled = false; go.textContent = loaded.fresh ? '장사 시작' : '이어서 장사하기'; };
+  (document.fonts?.ready || Promise.resolve()).then(ready);
+  setTimeout(ready, 2500);               // never wait long for a font
+  go.addEventListener('click', () => { unlock(); sfx.open(); openGate(); }, { once: true });
 }
 requestAnimationFrame((now) => { last = now; frame(now); });
 // The day's surprises wait until no pop-up is in the way.
-const seasonWait = setInterval(() => { if ($('modal').hidden) { clearInterval(seasonWait); season(); } }, 900);
+const seasonWait = setInterval(() => { if ($('modal').hidden && !$('title')) { clearInterval(seasonWait); season(); } }, 900);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 

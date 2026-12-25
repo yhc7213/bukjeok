@@ -583,3 +583,32 @@ test('a sure draw gives a cap of this alley until none are left', () => {
   assert.equal(C.capsLeft(g), 0);
   assert.equal(C.rollCap(g, true), null);
 });
+
+test('every alley sells its own eight trades, each with a three-panel reason', async () => {
+  const { SHOPS } = await import('../js/shops.js');
+  const names = new Set();
+  for (const a of C.ALLEYS) {
+    assert.equal(SHOPS[a.id].length, C.STALLS.length);
+    for (const s of SHOPS[a.id]) { assert.equal(s.cut.length, 3); assert.ok(s.gear >= 0 && s.gear < 8); names.add(s.name); }
+  }
+  assert.equal(names.size, C.ALLEYS.length * C.STALLS.length);
+  const g = C.newGame(1);
+  assert.equal(C.stallName(g, 0), '붕어빵');
+  g.coins = 1e30; for (let i = 1; i < 8; i++) C.buyOpen(g, i);
+  if (C.canMove(g)) { C.moveAlley(g); assert.notEqual(C.stallName(g, 0), '붕어빵'); }
+});
+
+test("the owner's ledger: one page per alley, after four stalls there", () => {
+  const g = C.newGame(4);
+  assert.equal(C.ledgerReady(g), 0);
+  g.coins = 1e30; for (let i = 1; i < 4; i++) C.buyOpen(g, i);
+  assert.equal(C.ledgerReady(g), 1);
+  const got = C.readLedger(g);
+  assert.equal(got.n, 1); assert.ok(got.reward > 0);
+  assert.equal(C.ledgerReady(g), 0);                 // the next page waits for the next alley
+  assert.equal(C.readLedger(g), null);
+  const back = C.deserialize(JSON.parse(JSON.stringify(C.serialize(g))));
+  assert.equal(back.ledger, 1);
+  g.ledger = 0; g.alley = 3; g.stalls.forEach((s, i) => { s.open = i < 1; });
+  assert.equal(C.ledgerReady(g), 1);                 // an earlier alley's page can still be read later
+});

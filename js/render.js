@@ -3,6 +3,7 @@
 // The look is flat colour with an ink outline, like a printed sticker sheet: no gradients, no glow.
 // It only reads the game state; nothing here changes the rules.
 import * as C from './core.js';
+import { SHOPS } from './shops.js';
 
 export const W = 390, H = 528;
 const TAU = Math.PI * 2, CX = W / 2;
@@ -277,16 +278,17 @@ export function ownerURL(mood = 'smile', gold = false) {
 }
 
 const iconCache = new Map();
-export function iconURL(i) {
-  if (!iconCache.has(i)) {
+export function iconURL(i, alleyId = 'moon') {
+  const key = alleyId + i;
+  if (!iconCache.has(key)) {
     const cv = document.createElement('canvas');
     cv.width = cv.height = 96;
     const c = cv.getContext('2d');
     c.translate(48, 50); c.scale(1.95, 1.95);
-    FOOD[i](c);
-    iconCache.set(i, cv.toDataURL());
+    dishOf(alleyId, i)(c);
+    iconCache.set(key, cv.toDataURL());
   }
-  return iconCache.get(i);
+  return iconCache.get(key);
 }
 
 // ---------- the stalls: eight kinds, each its own little building ----------
@@ -1943,7 +1945,7 @@ export class Scene {
     box(c, -3, top - 8.4, 3.6, 8.4, 1.4, RED, 0.8); box(c, -2.4, top - 10.6, 2.4, 2.6, 0.8, PAPER, 0.6);
     box(c, 2, top - 7.4, 3.6, 7.4, 1.4, SIGN, 0.8); box(c, 2.6, top - 9.6, 2.4, 2.6, 0.8, PAPER, 0.6);
     for (let n = 0; n < 3; n++) box(c, 43 - n * 0.6, top - 3.4 - n * 2.6, 6 + n * 1.2, 3, 0.8, PAPER, 0.7);
-    c.save(); c.translate(25, top); GEAR[i](c, t, busy); c.restore();
+    c.save(); c.translate(25, top); GEAR[C.shopOf(g, i).gear](c, t, busy); c.restore();
     // serving progress, along the counter's edge
     box(c, -46, top + 5.6, 92, 3.6, 1, '#3b4250', 1);
     if (busy && s.need > 0) { c.fillStyle = SIGN; c.fillRect(-45.3, top + 6.3, Math.max(1, 90.6 * Math.min(1, s.prog / s.need)), 2.2); }
@@ -1954,8 +1956,8 @@ export class Scene {
     const big = rank >= 3, sw = big ? 78 : 62, sh = big ? 19 : 17, sy = -90;
     if (rank === 5) { c.fillStyle = SIGN; rr(c, -sw / 2 - 3, sy - 3, sw + 6, sh + 6, 4); c.fill(); }
     box(c, -sw / 2, sy, sw, sh, 2.5, look[0], 1.6);
-    if (big) { c.save(); c.translate(-sw / 2 + 13, sy + 9.6); c.scale(0.4, 0.4); disc(c, 0, 0, 20, PAPER, 2.4); FOOD[i](c); c.restore(); }
-    label(c, C.STALLS[i].name, big ? 10 : 0, sy + sh / 2 + 0.8, big ? 13.5 : 12.5, look[1]);
+    if (big) { c.save(); c.translate(-sw / 2 + 13, sy + 9.6); c.scale(0.4, 0.4); disc(c, 0, 0, 20, PAPER, 2.4); dishOf(C.alleyOf(g).id, i)(c); c.restore(); }
+    label(c, C.stallName(g, i), big ? 10 : 0, sy + sh / 2 + 0.8, big ? 13.5 : 12.5, look[1]);
     if (rank >= 4) for (let n = 0; n < 4; n++) disc(c, (n % 2 ? 1 : -1) * (sw / 2 - 0.5), sy + (n < 2 ? 0.5 : sh - 0.5), 2.2, (Math.floor(t * 3) + n) % 2 ? '#ffe27a' : '#9a8a55', 0.9);
     if (rank === 5) { c.fillStyle = SIGN; this.star(c, -sw / 2 - 9, sy + 9, 5.5, t); this.star(c, sw / 2 + 9, sy + 9, 5.5, t + 1); }
     // the taste level, on a tag hung under the sign on the lane side
@@ -1988,7 +1990,7 @@ export class Scene {
       box(c, a.x - 40, a.y - 66, 80, 44, 2, can ? SIGN : PAPER, 1.6);
       disc(c, a.x - 35, a.y - 61, 1.3, INK, 0); disc(c, a.x + 35, a.y - 61, 1.3, INK, 0);
       label(c, '임대', a.x, a.y - 52, 18, RED);
-      label(c, `${C.STALLS[i].name} · ${C.fmt(C.openCost(i))}`, a.x, a.y - 34, 10.5, INK);
+      label(c, `${C.stallName(g, i)} · ${C.fmt(C.openCost(i))}`, a.x, a.y - 34, 10.5, INK);
     } else {
       c.globalAlpha = 0.28;
       c.strokeStyle = `rgb(${chalk})`; c.lineWidth = 2.6; c.beginPath(); c.arc(a.x, a.y - 42, 6, Math.PI, 0); c.stroke();
@@ -2469,4 +2471,354 @@ export class Scene {
       c.restore();
     });
   }
+}
+
+// ---------- what each alley sells: one small picture per trade ----------
+// Drawn like FOOD above, in a box of about -20..20. The first alley keeps FOOD itself.
+const rope = (c, pts, col, w, out = 2.4) => {
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  for (const [s, lw] of [[INK, w + out], [col, w]]) { c.strokeStyle = s; c.lineWidth = lw; c.beginPath(); pts.forEach(([x, y], n) => (n ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); }
+};
+const bowl = (c, soup, body = PAPER) => {
+  box(c, -8, 11, 16, 4, 1.7, '#d9d2c2', 1.2);
+  c.beginPath(); c.moveTo(-17, -3); c.lineTo(17, -3); c.quadraticCurveTo(15, 13, 0, 13); c.quadraticCurveTo(-15, 13, -17, -3); c.closePath(); paint(c, body, 1.3);
+  ell(c, 0, -3, 17, 6, soup, 1.3);
+};
+const plate = (c, col = PAPER) => { ell(c, 0, 9, 19, 6.5, '#d9d2c2', 1.2); ell(c, 0, 7.4, 19, 6.5, col, 1.3); };
+const pot = (c, soup, body = '#3b4250') => {
+  box(c, -22, -1, 6, 4, 1.5, body, 1.1); box(c, 16, -1, 6, 4, 1.5, body, 1.1);
+  box(c, -17, -4, 34, 17, 4, body, 1.3); ell(c, 0, -4, 17, 6, soup, 1.3);
+};
+const jeon = (c, col, edge = '') => { ell(c, 0, 3, 19, 12.5, edge || col, 1.3); if (edge) ell(c, 0, 3, 16, 10, col, 0); };
+const bits = (c, list) => { for (const [x, y, col, r = 1.8] of list) disc(c, x, y, r, col, 0); };
+const GREEN = '#4fae4f';
+
+const DISH = {
+  // dusk
+  '토스트': (c) => { box(c, -14, -10, 28, 21, 3, '#d99a4a', 1.3); box(c, -11, -7.4, 22, 15.6, 2, '#f6dfa6', 0); c.fillStyle = GREEN; c.fillRect(-11, 5, 22, 3); ell(c, 0, -1, 8, 5.6, '#ffffff', 1); disc(c, 1, -1, 2.8, SIGN, 0.8); },
+  '김밥': (c) => { for (const [x, y] of [[-10, 4], [10, 4], [0, -7]]) { disc(c, x, y, 9, '#1f2a22', 1.2); disc(c, x, y, 6.6, '#ffffff', 0); bits(c, [[x - 2, y - 1, SIGN, 2], [x + 2, y - 1.4, '#e8703a', 1.8], [x, y + 2.2, GREEN, 1.8]]); } },
+  '컵밥': (c) => { poly(c, [[-13, -3], [13, -3], [9.4, 15], [-9.4, 15]], PAPER, 1.3); c.fillStyle = RED; c.fillRect(-11, 3, 22, 4); ell(c, 0, -4, 13, 6.4, '#ffffff', 1.2); ell(c, -3, -6, 6.4, 3.4, '#8a4a2a', 0.9); ell(c, 5, -4.4, 4, 2.6, SIGN, 0.9); bits(c, [[-1, -2.4, GREEN, 1.4], [2, -7, GREEN, 1.3]]); },
+  '순대': (c) => { plate(c); for (let k = 0; k < 4; k++) { ell(c, -12 + k * 8, 3 - (k % 2) * 3, 5.6, 6.6, '#3a2622', 1.1); ell(c, -12 + k * 8, 3 - (k % 2) * 3, 3.6, 4.6, '#7a5a50', 0); bits(c, [[-13 + k * 8, 2 - (k % 2) * 3, '#d9c9b0', 0.9], [-11 + k * 8, 4.4 - (k % 2) * 3, '#d9c9b0', 0.8]]); } },
+  '닭강정': (c) => { poly(c, [[-15, -2], [15, -2], [11, 15], [-11, 15]], PAPER, 1.3); c.fillStyle = RED; for (let k = 0; k < 4; k++) c.fillRect(-10 + k * 6, -1, 2.6, 15); for (const [x, y] of [[-8, -4], [0, -7], [8, -4], [-3, -1], [5, -0.4]]) { disc(c, x, y, 5.4, '#b5451f', 1.1); disc(c, x - 1.6, y - 1.8, 1.2, '#f0a070', 0); } bits(c, [[-7, -6, PAPER, 0.7], [1, -9, PAPER, 0.7], [7, -6, PAPER, 0.7]]); },
+  '족발': (c) => { plate(c); for (let k = 0; k < 5; k++) { ell(c, -13 + k * 6.6, 2 - Math.abs(k - 2) * -1.2, 5.2, 7.4, '#8a5230', 1.1, 0.2); ell(c, -12.4 + k * 6.6, 3 - Math.abs(k - 2) * -1.2, 3.4, 5.4, '#ecd3ac', 0, 0.2); } ell(c, 13, 10, 4, 2.2, GREEN, 0.8); },
+  '생맥주': (c) => { c.strokeStyle = INK; c.lineWidth = 3; c.beginPath(); c.arc(9, 3, 6, -1.3, 1.3); c.stroke(); box(c, -11, -8, 20, 23, 2.5, '#f5b921', 1.3); c.fillStyle = 'rgba(255,255,255,.35)'; c.fillRect(-8, -3, 2.6, 15); for (const [x, y, r] of [[-8, -9, 5], [-1, -11, 5.6], [6, -9, 5]]) disc(c, x, y, r, '#ffffff', 1.2); c.fillStyle = '#ffffff'; c.fillRect(-10, -9, 18, 4); },
+  '곱창': (c) => { disc(c, 0, 2, 18, '#3b4250', 1.3); disc(c, 0, 2, 14, '#1f232b', 0); for (const [x, y, a] of [[-6, -3, 0.3], [5, -4, 1.2], [-3, 6, 2.2], [7, 5, 0.8], [0, 0.6, 1.8]]) { c.strokeStyle = INK; c.lineWidth = 5.4; c.lineCap = 'round'; c.beginPath(); c.arc(x, y, 3.4, a, a + 4.2); c.stroke(); c.strokeStyle = '#e6c08a'; c.lineWidth = 3.2; c.beginPath(); c.arc(x, y, 3.4, a, a + 4.2); c.stroke(); } bits(c, [[-9, 5, GREEN, 1.3], [9, -2, GREEN, 1.3], [1, 10, RED, 1.2]]); },
+  // snow
+  '군밤': (c) => { poly(c, [[-13, -4], [13, -4], [7, 16], [-7, 16]], '#c9a36b', 1.3); c.strokeStyle = '#a07f4c'; c.lineWidth = 1; c.beginPath(); c.moveTo(-4, -2); c.lineTo(-2, 14); c.moveTo(5, -2); c.lineTo(3, 14); c.stroke(); for (const [x, y] of [[-7, -7], [1, -10], [8, -6]]) { ell(c, x, y, 6, 5.4, '#6f4020', 1.1); ell(c, x, y + 3, 4.4, 2, '#c99a5a', 0); disc(c, x - 2, y - 2, 1, '#a8703a', 0); } },
+  '호빵': (c) => { box(c, -15, 6, 30, 8, 2, '#d9d2c2', 1.1); c.beginPath(); c.moveTo(-16, 8); c.quadraticCurveTo(-17, -12, 0, -12); c.quadraticCurveTo(17, -12, 16, 8); c.closePath(); paint(c, '#ffffff', 1.3); c.strokeStyle = '#cfc7b6'; c.lineWidth = 1.1; c.lineCap = 'round'; for (const a of [-0.5, 0, 0.5]) { c.beginPath(); c.moveTo(a * 5, -11); c.lineTo(a * 14, -4); c.stroke(); } puff(c, -5, -15, 0.3, 2); puff(c, 6, -14, 0.7, 2); },
+  '계란빵': (c) => { ell(c, 0, 5, 17, 8, '#b9772e', 1.3); ell(c, 0, 1, 17, 9.4, '#e8a94c', 1.3); ell(c, 0, -1, 10, 6, '#ffffff', 1); disc(c, 0.6, -1.4, 3.6, SIGN, 0.9); bits(c, [[-11, 3, '#b9772e', 1], [11, 2, '#b9772e', 1]]); },
+  '가락우동': (c) => { bowl(c, '#e6c27a', '#27406e'); rope(c, [[-11, -3], [-5, -5.4], [1, -2.4], [8, -4.6], [12, -2.6]], '#fff8e6', 2.4, 1.6); rope(c, [[-9, -0.6], [-2, -1.6], [5, 0]], '#fff8e6', 2.4, 1.6); disc(c, 7, -5.4, 3.4, '#ffffff', 0.9); c.strokeStyle = '#e88aa0'; c.lineWidth = 1.1; c.beginPath(); c.arc(7, -5.4, 1.6, 0, 4.6); c.stroke(); bits(c, [[-6, -6, GREEN, 1.3], [-2, -4.6, GREEN, 1.2]]); },
+  '코코아': (c) => { c.strokeStyle = INK; c.lineWidth = 3; c.beginPath(); c.arc(11, 3, 5.4, -1.3, 1.3); c.stroke(); box(c, -12, -7, 23, 21, 4, RED, 1.3); c.fillStyle = PAPER; c.fillRect(-11, 4, 21, 3); ell(c, -0.5, -7, 11.5, 4, '#6b3a22', 1.2); box(c, -6, -9.6, 5, 4.4, 1.4, '#ffffff', 0.9); box(c, 1, -8.6, 5, 4.4, 1.4, '#ffffff', 0.9); puff(c, -1, -14, 0.4, 2); },
+  '단팥죽': (c) => { bowl(c, '#7a2f2f', '#2b211c'); for (const [x, y] of [[-7, -3.6], [1, -5], [8, -2.6]]) disc(c, x, y, 3.2, '#ffffff', 0.9); bits(c, [[-2, -1, '#5a1f1f', 1.2], [4, -1.4, '#5a1f1f', 1]]); },
+  '칼국수': (c) => { bowl(c, '#f0e2b6'); rope(c, [[-12, -3], [-6, -5], [0, -2.6], [6, -5], [12, -3]], '#fff8e6', 2.6, 1.6); rope(c, [[-8, -0.4], [0, -1], [8, -0.4]], '#fff8e6', 2.6, 1.6); for (const [x, y] of [[-7, -6], [5, -6.6]]) { c.beginPath(); c.arc(x, y, 2.8, 0, Math.PI); c.closePath(); paint(c, '#9ccf7a', 0.8); } bits(c, [[0, -5.6, '#e8703a', 1.3]]); },
+  '만두전골': (c) => { pot(c, '#d8552b'); for (const [x, y] of [[-8, -5], [1, -6.4], [9, -4.4]]) { ell(c, x, y, 5, 3.4, '#fff3dc', 0.9); c.strokeStyle = INK; c.lineWidth = 0.7; c.beginPath(); c.arc(x, y + 1.6, 3.4, Math.PI * 1.2, Math.PI * 1.8); c.stroke(); } bits(c, [[-3, -2, GREEN, 1.6], [5, -1.6, GREEN, 1.4], [-11, -2.6, '#fff8e6', 1.4]]); puff(c, 0, -12, 0.5, 2); },
+  // blossom
+  '솜사탕': (c) => { stick(c, 0, 18, 0, 0, INK, 3.4); stick(c, 0, 18, 0, 0, PAPER, 1.6); const cl = [[0, -6, 11], [-8, -2, 7], [8, -2, 7], [-5, -12, 7], [6, -12, 7]]; c.strokeStyle = INK; c.lineWidth = 2.6; for (const [x, y, r] of cl) { c.beginPath(); c.arc(x, y, r, 0, TAU); c.stroke(); } for (const [x, y, r] of cl) disc(c, x, y, r, '#f8bcd0', 0); bits(c, [[-4, -8, '#ffffff', 2.4], [5, -4, '#fbd7e2', 2.6]]); },
+  '딸기우유': (c) => { box(c, -4.6, -17, 9.2, 5, 1.4, RED, 1.1); box(c, -3.6, -13, 7.2, 5, 1, '#ffffff', 1.1); box(c, -9.6, -9, 19.2, 25, 4, '#f9cbd8', 1.3); box(c, -9.6, -1, 19.2, 10, 0, '#ffffff', 1); poly(c, [[-4, 1.4], [4, 1.4], [0, 8]], RED, 0.9); c.fillStyle = GREEN; c.fillRect(-3, 0.6, 6, 1.6); bits(c, [[-1.4, 3.6, SIGN, 0.5], [1.4, 3.6, SIGN, 0.5], [0, 5.6, SIGN, 0.5]]); },
+  '유부초밥': (c) => { plate(c); for (const x of [-11, 0, 11]) { ell(c, x, 0.4, 5.4, 4, '#ffffff', 1); c.beginPath(); c.moveTo(x - 6, 0); c.lineTo(x + 6, 0); c.lineTo(x + 5, 8); c.lineTo(x - 5, 8); c.closePath(); paint(c, '#d9913a', 1.1); bits(c, [[x - 1, -0.6, INK, 0.5], [x + 1.6, 0.4, INK, 0.5]]); } },
+  '샌드위치': (c) => { poly(c, [[-16, 12], [16, 12], [-16, -13]], '#f1dfb0', 1.3); poly(c, [[-12, 9], [8, 9], [-12, -7]], '#ffffff', 0); c.lineCap = 'round'; for (const [o, col] of [[0, GREEN], [2.8, RED], [5.6, SIGN], [8.4, '#f0a6a0']]) { c.strokeStyle = col; c.lineWidth = 2.4; c.beginPath(); c.moveTo(-13 + o, -10 + o * 0.2); c.lineTo(14 - o * 0.3, 11 - o * 0.2 + 0); c.stroke(); } poly(c, [[-16, 12], [16, 12], [-16, -13]], 'rgba(0,0,0,0)', 1.3); },
+  '화전': (c) => { disc(c, 0, 1, 15, '#fbf3e4', 1.3); for (let k = 0; k < 5; k++) { const a = -Math.PI / 2 + (k * TAU) / 5; ell(c, Math.cos(a) * 6, 1 + Math.sin(a) * 6, 4.6, 3.4, '#f08aa8', 0.8, a); } disc(c, 0, 1, 2.2, SIGN, 0.7); ell(c, 11, 10, 4, 1.8, GREEN, 0.7, 0.5); },
+  '꽃차': (c) => { ell(c, 0, 13, 17, 4, PAPER, 1.2); c.strokeStyle = INK; c.lineWidth = 2.4; c.beginPath(); c.arc(13, 2, 4.6, -1.2, 1.4); c.stroke(); c.beginPath(); c.moveTo(-13, -5); c.lineTo(13, -5); c.quadraticCurveTo(12, 12, 0, 12); c.quadraticCurveTo(-12, 12, -13, -5); c.closePath(); paint(c, '#eaf6f4', 1.3); ell(c, 0, -5, 13, 4.4, '#f0c36a', 1.2); for (let k = 0; k < 5; k++) { const a = (k * TAU) / 5; disc(c, Math.cos(a) * 3, -5 + Math.sin(a) * 1.6, 1.8, '#f08aa8', 0); } disc(c, 0, -5, 1.1, SIGN, 0); },
+  '소풍 도시락': (c) => { box(c, -19, -12, 38, 25, 3, '#a8443a', 1.3); box(c, -16.4, -9.4, 16, 20, 1.5, '#ffffff', 1); box(c, 1.4, -9.4, 15, 9, 1.5, PAPER, 1); box(c, 1.4, 1.4, 15, 9.2, 1.5, PAPER, 1); bits(c, [[-11, -3, INK, 0.6], [-7, 2, INK, 0.6], [-10, 6, INK, 0.6]]); disc(c, -8.4, 0.6, 2.4, RED, 0.7); for (const x of [5, 9.6, 14]) { disc(c, x, -5, 2.4, SIGN, 0.8); } ell(c, 6, 6, 3.4, 2.4, GREEN, 0.7); ell(c, 12, 6, 3, 2.2, '#e8703a', 0.7); },
+  '딸기케이크': (c) => { poly(c, [[-17, 13], [15, 13], [15, -3], [-17, 5]], '#f6dfa6', 1.3); c.fillStyle = '#ffffff'; c.fillRect(-16, 7.6, 30, 2.4); c.fillStyle = '#f08aa8'; c.fillRect(-16, 10, 30, 1.2); poly(c, [[-17, 5], [15, -3], [15, -8], [-17, 0]], '#ffffff', 1.3); poly(c, [[2, -5.6], [10, -7.6], [6.6, -16]], RED, 1.1); c.fillStyle = GREEN; c.fillRect(3.4, -6.6, 6, 1.6); bits(c, [[5.6, -10, SIGN, 0.6], [7.6, -11.6, SIGN, 0.6]]); },
+  // rain
+  '라면': (c) => { pot(c, '#e2572b', '#f0c23b'); rope(c, [[-11, -4], [-7, -6.4], [-3, -3.4], [1, -6.4], [5, -3.4], [9, -6]], SIGN, 2, 1.4); ell(c, 6, -2.6, 4.4, 3, '#ffffff', 0.8); disc(c, 6.4, -2.6, 1.6, '#f5a021', 0); bits(c, [[-8, -1.6, GREEN, 1.3], [-3, -0.6, GREEN, 1.2]]); puff(c, 0, -12, 0.2, 2); },
+  '김치전': (c) => { jeon(c, '#ee7d3c', '#c9541f'); bits(c, [[-8, 0, RED, 2.2], [3, -3, RED, 2.4], [8, 5, RED, 2], [-2, 7, RED, 1.8], [-10, 6, GREEN, 1.4], [9, -2, GREEN, 1.4], [0, 2, GREEN, 1.3]]); },
+  '잔치국수': (c) => { bowl(c, '#efe1b8'); for (const y of [-5.4, -3, -0.8]) rope(c, [[-11, y], [-4, y - 1], [3, y + 0.6], [11, y - 0.4]], '#ffffff', 1.2, 1); box(c, -4, -8, 3, 6, 1, SIGN, 0.7); box(c, 0, -8.4, 3, 6, 1, GREEN, 0.7); box(c, 4, -8, 3, 6, 1, '#1f2a22', 0.7); },
+  '수제비': (c) => { bowl(c, '#ead9a8', '#8a5a36'); for (const [x, y, r] of [[-8, -4, 0.3], [0, -6, -0.4], [8, -3.4, 0.6], [-2, -1.4, -0.2]]) { c.save(); c.translate(x, y); c.rotate(r); poly(c, [[-4, -1.6], [1, -2.6], [4.4, 0], [1, 2.4], [-3.4, 1.6]], '#fff8e6', 0.9); c.restore(); } bits(c, [[4, -6.6, GREEN, 1.3], [-11, -2.4, '#f0c96a', 1.6]]); },
+  '감자전': (c) => { jeon(c, '#f3dc8e', '#b98a3a'); c.strokeStyle = '#d9b860'; c.lineWidth = 1; c.lineCap = 'round'; for (const [x, y] of [[-8, 0], [0, -3], [7, 3], [-3, 7], [4, -1]]) { c.beginPath(); c.moveTo(x - 3, y); c.lineTo(x + 3, y + 0.6); c.stroke(); } },
+  '해물파전': (c) => { jeon(c, '#eec25a', '#b98427'); c.strokeStyle = GREEN; c.lineWidth = 2; c.lineCap = 'round'; for (const y of [-3, 2, 7]) { c.beginPath(); c.moveTo(-13, y + 1); c.lineTo(13, y - 1); c.stroke(); } for (const [x, y] of [[-6, -1], [5, 4], [1, -5]]) { c.strokeStyle = INK; c.lineWidth = 3.6; c.beginPath(); c.arc(x, y, 2.6, 0.4, 4.4); c.stroke(); c.strokeStyle = '#f59a8a'; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 2.6, 0.4, 4.4); c.stroke(); } bits(c, [[-10, 6, RED, 1.2], [9, -3, RED, 1.2]]); },
+  '막걸리': (c) => { c.strokeStyle = INK; c.lineWidth = 2.6; c.beginPath(); c.arc(-4, -9, 7, Math.PI, 0); c.stroke(); poly(c, [[6, -2], [15, -8], [16, -5], [8, 3]], '#f0c23b', 1.2); ell(c, -4, 2, 12, 11, '#f0c23b', 1.3); box(c, -9, -10.6, 10, 3.6, 1.6, '#d9a520', 1.1); c.fillStyle = 'rgba(255,255,255,.4)'; c.fillRect(-12, -2, 2.4, 8); ell(c, 11, 13, 8, 3.4, '#8a5a36', 1.1); ell(c, 11, 12, 6.4, 2.2, '#fffdf2', 0.8); },
+  '닭한마리': (c) => { pot(c, '#f3e9c8', '#8a909b'); ell(c, 0, -5, 10, 5.4, '#f8e2b8', 1); ell(c, -8, -3.4, 3.4, 2.4, '#f8e2b8', 0.9, 0.5); ell(c, 8, -3.4, 3.4, 2.4, '#f8e2b8', 0.9, -0.5); bits(c, [[-12, -5.4, GREEN, 1.4], [12, -5.6, GREEN, 1.4], [0, -0.6, '#f0c96a', 1.6]]); puff(c, 0, -13, 0.6, 2); },
+  // sea
+  '쥐포': (c) => { poly(c, [[-17, 0], [-9, -10], [6, -11], [15, -5], [18, -9], [17, 8], [14, 4], [5, 11], [-9, 10]], '#dba85a', 1.3); c.strokeStyle = '#a87428'; c.lineWidth = 1.3; c.lineCap = 'round'; for (const x of [-9, -3, 3, 9]) { c.beginPath(); c.moveTo(x - 2, -7); c.lineTo(x + 2, 7); c.stroke(); } disc(c, -11, -2, 1.2, INK, 0); },
+  '오징어구이': (c) => { for (const [x, a] of [[-6, -0.2], [-2, 0], [2, 0.1], [6, 0.3]]) rope(c, [[x, 4], [x + a * 10, 17]], '#e8a070', 2.2, 1.8); poly(c, [[0, -18], [10, -7], [-10, -7]], '#e8a070', 1.3); box(c, -7, -8, 14, 14, 3, '#f0b888', 1.3); c.strokeStyle = '#a8562a'; c.lineWidth = 1.2; for (const y of [-4, 0, 4]) { c.beginPath(); c.moveTo(-5, y); c.lineTo(5, y - 1.6); c.stroke(); } bits(c, [[-2.6, 3.6, INK, 0.9], [2.6, 3.6, INK, 0.9]]); },
+  '새우튀김': (c) => { for (const [x, r] of [[-7, -0.3], [0, 0], [7, 0.3]]) { c.save(); c.translate(x, -2); c.rotate(r); poly(c, [[-2.4, -13], [0, -18], [2.4, -13]], RED, 1); ell(c, 0, -5, 4.2, 9.6, '#eeb055', 1.2); bits(c, [[-1.4, -8, '#f8d48a', 0.9], [1.2, -3, '#f8d48a', 0.9]]); c.restore(); } poly(c, [[-12, -1], [12, -1], [8.4, 16], [-8.4, 16]], PAPER, 1.3); c.fillStyle = '#58b7e0'; c.fillRect(-10.4, 5, 20.8, 3.4); },
+  '소라구이': (c) => { poly(c, [[-17, 6], [-6, -8], [2, -14], [5, -9], [10, -11], [11, -5], [16, -3], [14, 6], [4, 13], [-8, 12]], '#d9b98a', 1.3); for (const [x, y] of [[2, -14], [10, -11], [16, -3]]) disc(c, x, y, 1.4, '#b08a58', 0.7); c.strokeStyle = '#8a6233'; c.lineWidth = 1.3; c.lineCap = 'round'; c.beginPath(); c.arc(3, 1, 7, 0.4, 5); c.stroke(); c.beginPath(); c.arc(3.6, 1.4, 3.2, 0.2, 4.4); c.stroke(); ell(c, -10, 6, 4.4, 3, '#f6dcc0', 0.9, -0.6); },
+  '조개구이': (c) => { box(c, -19, 8, 38, 5, 2, '#3b4250', 1.2); c.strokeStyle = '#8a909b'; c.lineWidth = 0.9; for (let x = -15; x <= 15; x += 5) { c.beginPath(); c.moveTo(x, 8.6); c.lineTo(x, 12.4); c.stroke(); } for (const [x, s] of [[-9, 1], [9, 0.86]]) { c.save(); c.translate(x, 5); c.scale(s, s); c.beginPath(); c.arc(0, 2, 9, Math.PI, 0); c.closePath(); paint(c, '#f1e3c4', 1.2); ell(c, 0, 1, 5.4, 2.6, '#f5a04a', 0.8); c.save(); c.rotate(-0.5); c.beginPath(); c.arc(0, -3, 9, Math.PI, 0); c.closePath(); paint(c, '#e6d3ac', 1.2); c.strokeStyle = '#b89a66'; c.lineWidth = 0.8; for (const a of [-0.6, 0, 0.6]) { c.beginPath(); c.moveTo(0, -3); c.lineTo(Math.sin(a) * 8.4, -3 - Math.cos(a) * 8.4); c.stroke(); } c.restore(); c.restore(); } puff(c, 0, -8, 0.3, 2); },
+  '물회': (c) => { bowl(c, '#e2573a', '#bfe3f5'); for (const [x, y, r] of [[-8, -4, 0.3], [-1, -6, -0.2], [6, -3.6, 0.5]]) { c.save(); c.translate(x, y); c.rotate(r); box(c, -3.6, -1.6, 7.2, 3.2, 1.4, '#fff3ee', 0.8); c.restore(); } box(c, 8, -7.6, 4, 4, 0.8, '#dff3fb', 0.8); box(c, -13, -4.6, 3.6, 3.6, 0.8, '#dff3fb', 0.8); bits(c, [[2, -1.6, GREEN, 1.5], [-4, -0.8, GREEN, 1.4], [0, -4, PAPER, 0.6]]); },
+  '회덮밥': (c) => { bowl(c, '#ffffff', '#2b211c'); ell(c, -7, -4, 6, 3, GREEN, 0.8); ell(c, 7, -4.6, 5.6, 2.8, '#7fbf5a', 0.8); for (const [x, y, col] of [[-3, -6, '#f59a6a'], [2, -4.6, '#f7b0a0'], [-1, -2.4, '#f59a6a'], [5, -1.6, '#f7b0a0']]) box(c, x - 2, y - 1.6, 4, 3.2, 1, col, 0.7); disc(c, 0, -4.4, 2.4, RED, 0.7); bits(c, [[-10, -1.4, '#1f2a22', 1.3], [10, -1.6, SIGN, 1.3]]); },
+  '대게찜': (c) => { for (const s of [-1, 1]) { for (const [y, dy] of [[-1, -7], [3, -1], [7, 5]]) rope(c, [[s * 8, y], [s * 15, y + dy * 0.6], [s * 19, y + dy + 5]], '#d8452b', 2, 1.8); rope(c, [[s * 7, -6], [s * 12, -13]], '#d8452b', 2.4, 1.8); ell(c, s * 13.4, -15, 4, 2.8, '#d8452b', 1.1, s * -0.6); } ell(c, 0, 2, 11.5, 9.4, '#e25a38', 1.3); c.strokeStyle = '#a82f1a'; c.lineWidth = 1.1; c.beginPath(); c.arc(0, 7, 6, Math.PI * 1.15, Math.PI * 1.85); c.stroke(); for (const s of [-1, 1]) { stick(c, s * 3, -6, s * 3.6, -9.6, INK, 1.2); disc(c, s * 3.6, -10.4, 1.4, INK, 0); } },
+  // maple
+  '찐옥수수': (c) => { c.save(); c.rotate(-0.5); poly(c, [[-6, 6], [-13, 18], [0, 13], [9, 19], [6, 6]], '#6fae4a', 1.2); box(c, -6.4, -17, 12.8, 27, 6.4, SIGN, 1.3); c.strokeStyle = '#c99a12'; c.lineWidth = 0.8; for (let y = -13; y < 8; y += 3.6) { c.beginPath(); c.moveTo(-6, y); c.lineTo(6, y); c.stroke(); } for (const x of [-2.2, 2.2]) { c.beginPath(); c.moveTo(x, -16); c.lineTo(x, 9); c.stroke(); } c.restore(); },
+  '군고구마': (c) => { c.save(); c.rotate(-0.3); poly(c, [[-18, 1], [-11, -6], [0, -7.4], [0, 8], [-11, 6.4]], '#7a3f52', 1.3); ell(c, 0, 0.4, 3.6, 7.6, '#f7c948', 1.1); c.translate(5, 3); c.rotate(0.5); poly(c, [[0, -7.4], [11, -6], [18, 0], [11, 6.4], [0, 8]], '#7a3f52', 1.3); ell(c, 0, 0.4, 3.6, 7.6, '#f7c948', 1.1); c.restore(); puff(c, -1, -9, 0.4, 2); },
+  '도토리묵': (c) => { plate(c); for (const [x, y] of [[-10, 2], [0, 0], [10, 2], [-5, 6.4], [5, 6.4]]) box(c, x - 4.6, y - 5, 9.2, 7.4, 1.4, '#8a5a36', 1.1); bits(c, [[-9, -1.4, GREEN, 1.2], [1, -3.4, RED, 1.1], [10, -1, GREEN, 1.2], [4, 4, PAPER, 0.6], [-5, 4.4, PAPER, 0.6]]); },
+  '감자떡': (c) => { ell(c, 0, 9, 19, 6, '#5f9a4a', 1.2); for (const [x, y, r] of [[-9, 2, -0.2], [8, 3, 0.25], [0, -4, 0]]) { c.save(); c.translate(x, y); c.rotate(r); ell(c, 0, 0, 8.4, 5.6, '#a9a48e', 1.2); c.strokeStyle = '#7c7866'; c.lineWidth = 1; c.lineCap = 'round'; for (const dx of [-3, 0, 3]) { c.beginPath(); c.moveTo(dx, -2.6); c.lineTo(dx, 2.6); c.stroke(); } c.restore(); } },
+  '산채비빔밥': (c) => { bowl(c, '#ffffff', '#c9a23a'); const cols = [GREEN, '#8a5a36', '#e8703a', '#2f7d5b', '#d9c9a0']; for (let k = 0; k < 5; k++) { const a = (k * TAU) / 5; ell(c, Math.cos(a) * 9, -3 + Math.sin(a) * 3, 4.6, 2.2, cols[k], 0.7, a * 0.3); } ell(c, 0, -3.4, 4.4, 2.4, '#ffffff', 0.8); disc(c, 0, -3.6, 1.7, SIGN, 0.6); },
+  '더덕구이': (c) => { plate(c); for (const [x, r] of [[-10, -0.25], [-3, 0.1], [4, -0.1], [11, 0.25]]) { c.save(); c.translate(x, 2); c.rotate(r); poly(c, [[-3, -10], [3, -10], [3.6, 2], [0, 9], [-3.6, 2]], '#c9502e', 1.1); c.strokeStyle = '#8f2f18'; c.lineWidth = 0.8; for (const y of [-6, -2, 2]) { c.beginPath(); c.moveTo(-2.4, y); c.lineTo(2.4, y + 1); c.stroke(); } bits(c, [[0, -8, PAPER, 0.6], [1, 0, PAPER, 0.6]]); c.restore(); } },
+  '버섯전골': (c) => { pot(c, '#c9773a'); for (const [x, y, col] of [[-8, -6, '#8a5a36'], [2, -7.4, '#c9a36b'], [10, -5, '#6b4630']]) { box(c, x - 1.6, y, 3.2, 5, 1, '#fff3dc', 0.8); c.beginPath(); c.arc(x, y + 0.6, 5, Math.PI, 0); c.closePath(); paint(c, col, 1); } bits(c, [[-2, -2.4, GREEN, 1.5], [6, -1.6, GREEN, 1.4], [-12, -3, RED, 1.1]]); puff(c, 0, -13, 0.7, 2); },
+  '한방백숙': (c) => { pot(c, '#efe2bd', '#5a3a2a'); ell(c, -1, -5, 10, 5.4, '#f8e2b8', 1); ell(c, 8, -3.6, 3.4, 2.4, '#f8e2b8', 0.9, -0.5); rope(c, [[-12, -6], [-8, -3], [-11, -1]], '#e6cf9a', 1.4, 1.2); bits(c, [[4, -7.4, '#a82f1a', 1.6], [11, -6.4, '#a82f1a', 1.5], [-5, -1.4, GREEN, 1.3]]); puff(c, 0, -13, 0.1, 2); },
+  // fest
+  '핫도그': (c) => { stick(c, 0, 19, 0, 6, INK, 3.6); stick(c, 0, 19, 0, 6, '#d9b98a', 1.6); box(c, -8, -18, 16, 27, 8, '#d98a35', 1.3); rope(c, [[-4, -13], [4, -9], [-4, -5], [4, -1], [-4, 3]], RED, 1.8, 0); rope(c, [[4, -14], [-4, -10], [4, -6], [-4, -2], [4, 2]], SIGN, 1.2, 0); },
+  '회오리감자': (c) => { c.save(); c.rotate(0.35); stick(c, 0, 20, 0, -20, INK, 3); stick(c, 0, 20, 0, -20, '#d9b98a', 1.3); for (let k = 0; k < 7; k++) ell(c, 0, -16 + k * 4.6, 7.4 - Math.abs(k - 3) * 0.5, 3, k % 2 ? '#f3c766' : '#e8a94c', 1.1, -0.35); bits(c, [[-3, -12, RED, 0.7], [2, -3, RED, 0.7], [-2, 6, RED, 0.7]]); c.restore(); },
+  '소떡소떡': (c) => { c.save(); c.rotate(-0.6); stick(c, -21, 0, 21, 0, INK, 3.6); stick(c, -21, 0, 21, 0, '#d9b98a', 1.6); ['s', 't', 's', 't', 's'].forEach((k, n) => { if (k === 's') box(c, -16 + n * 6.6, -5.4, 5.8, 10.8, 2.8, '#c9502e', 1); else box(c, -16 + n * 6.6, -4.6, 5.8, 9.2, 2.8, PAPER, 1); }); c.strokeStyle = '#8f2f18'; c.lineWidth = 0.9; for (const n of [0, 2, 4]) { c.beginPath(); c.moveTo(-14.4 + n * 6.6, -2.6); c.lineTo(-11.8 + n * 6.6, 2.6); c.stroke(); } c.restore(); },
+  '츄러스': (c) => { for (const [x, r] of [[-4, -0.25], [5, 0.2]]) { c.save(); c.translate(x, -2); c.rotate(r); box(c, -3.2, -17, 6.4, 26, 3, '#d99a4a', 1.2); c.strokeStyle = '#a8702a'; c.lineWidth = 0.9; for (const dx of [-1.1, 1.1]) { c.beginPath(); c.moveTo(dx, -15); c.lineTo(dx, 7); c.stroke(); } bits(c, [[-1.6, -11, '#ffffff', 0.6], [1.4, -5, '#ffffff', 0.6], [-1, 1, '#ffffff', 0.6]]); c.restore(); } poly(c, [[-11, 2], [12, 2], [8, 17], [-7, 17]], PAPER, 1.3); c.fillStyle = RED; c.fillRect(-9.4, 6, 20, 3); },
+  '타코야키': (c) => { poly(c, [[-19, 3], [19, 3], [14, 13], [-14, 13]], '#d9b98a', 1.3); for (const x of [-11, 0, 11]) { disc(c, x, 0, 6.6, '#c98a45', 1.2); ell(c, x, -2, 5, 3, '#5a2f1a', 0); rope(c, [[x - 3.4, -3], [x - 1, -1.4], [x + 1.4, -3.2], [x + 3.4, -1.6]], '#fff8e6', 0.9, 0); bits(c, [[x - 2, -5, GREEN, 0.8], [x + 2.4, -4.4, GREEN, 0.7]]); } },
+  '슬러시': (c) => { stick(c, 3, -6, 8, -20, INK, 3.6); stick(c, 3, -6, 8, -20, RED, 1.6); c.beginPath(); c.arc(0, -5, 11, Math.PI, 0); c.closePath(); paint(c, '#eaf6fb', 1.2); poly(c, [[-11, -5], [11, -5], [7.6, 16], [-7.6, 16]], '#eaf6fb', 1.3); poly(c, [[-10, -3], [10, -3], [8.6, 6], [-8.6, 6]], '#4aa8e0', 0); poly(c, [[-8.6, 6], [8.6, 6], [7, 14.6], [-7, 14.6]], '#e2573a', 0); poly(c, [[-11, -5], [11, -5], [7.6, 16], [-7.6, 16]], 'rgba(0,0,0,0)', 1.3); c.fillStyle = 'rgba(255,255,255,.5)'; c.fillRect(-7, -1, 2, 13); },
+  '큐브스테이크': (c) => { poly(c, [[-15, -1], [15, -1], [11, 16], [-11, 16]], '#2b211c', 1.3); c.fillStyle = SIGN; c.fillRect(-12.6, 6, 25.2, 3); for (const [x, y] of [[-8, -4], [0, -7], [8, -4], [-4, 0], [4, 0]]) { box(c, x - 4.4, y - 4, 8.8, 7.6, 1.6, '#8a4a2a', 1.1); c.fillStyle = '#c9785a'; c.fillRect(x - 3.4, y - 3, 6.8, 1.8); } rope(c, [[-13, -7], [-9, -12]], GREEN, 1.6, 1.4); bits(c, [[10, -9, PAPER, 0.8], [2, -11, PAPER, 0.7]]); },
+  '바비큐': (c) => { stick(c, -21, 1, 21, 1, INK, 3); stick(c, -21, 1, 21, 1, '#8a909b', 1.2); ell(c, 0, 1, 15, 10, '#a8532a', 1.3); c.strokeStyle = '#6b2f14'; c.lineWidth = 1.3; c.lineCap = 'round'; for (const x of [-8, -2, 4, 10]) { c.beginPath(); c.moveTo(x - 2, -6); c.lineTo(x - 5, 8); c.stroke(); } ell(c, -5, -4, 4.6, 2, '#d98a5a', 0, -0.3); for (const s of [-1, 1]) box(c, s * 17 - 2.4, -3, 4.8, 8, 2, PAPER, 1); for (const [x, h] of [[-9, 5], [0, 7], [9, 5]]) poly(c, [[x - 3, 19], [x, 19 - h], [x + 3, 19]], '#f5a021', 0.9); },
+};
+// What is painted for slot i of an alley.
+function dishOf(alleyId, i) { return DISH[SHOPS[alleyId]?.[i]?.name] || FOOD[i]; }
+
+// ---------- stalls and passers-by seen from the front (the first screen, the opening pages) ----------
+// A stall standing on (0, 0). `cook` is where the cook stands (x), `food` a colour for what lies on
+// the counter or a function that draws one dish; returns nothing, steams nothing (see `puff`).
+function frontStall(c, x, y, s, K, cook, food, glow = '255,225,150') {
+  c.save(); c.translate(x, y); c.scale(s, s);
+  c.fillStyle = `rgba(${glow},.16)`; c.beginPath(); c.ellipse(0, 5, 70, 13, 0, 0, TAU); c.fill();
+  box(c, -42, -72, 84, 46, 2, K.wall, 1.5);
+  box(c, -36, -66, 72, 28, 1.5, '#fff3c4', 1.2);
+  for (let k = 0; k < 4; k++) { box(c, -32 + k * 18, -66, 9, 13, 1, k % 2 ? PAPER : SIGN, 0.9); c.fillStyle = INK; c.fillRect(-30 + k * 18, -61, 5, 1); c.fillRect(-30 + k * 18, -58, 5, 1); }
+  box(c, cook - 6.5, -47, 13, 12, 4, K.a, 1.1); disc(c, cook, -52, 6, '#f8cfa8', 1.1);
+  box(c, cook - 6.4, -60.6, 12.8, 4.6, 2, PAPER, 0.9);
+  box(c, -47, -40, 94, 9, 2, '#7a5a3c', 1.4);
+  if (typeof food === 'function') for (let k = 0; k < 3; k++) { c.save(); c.translate(-22 + k * 17 + (cook > 0 ? -8 : 8), -45); c.scale(0.36, 0.36); food(c); c.restore(); }
+  else for (let k = 0; k < 5; k++) ell(c, -30 + k * 13 + (cook > 0 ? -8 : 8), -42.6, 4.6, 2.8, food, 1);
+  box(c, -44, -31, 88, 31, 2, K.b, 1.4);
+  c.fillStyle = K.a; for (let k = 0; k < 5; k++) c.fillRect(-38 + k * 17, -30, 8, 29);
+  box(c, -46, -74, 4, 74, 1, IRON, 1); box(c, 42, -74, 4, 74, 1, IRON, 1);
+  for (let k = 0; k < 8; k++) { c.beginPath(); c.arc(-45.5 + k * 13, -78, 6.5, 0, Math.PI); c.closePath(); paint(c, k % 2 ? PAPER : K.a, 1.1); }
+  box(c, -52, -94, 104, 16, 3, K.a, 1.5);
+  c.fillStyle = PAPER; for (let k = 0; k < 5; k++) c.fillRect(-42 + k * 21, -93, 9, 14);
+  box(c, -52, -94, 104, 16, 3, 'rgba(0,0,0,0)', 1.5);
+  box(c, -24, -112, 48, 18, 2, SIGN, 1.4);
+  if (typeof food !== 'function') { c.fillStyle = INK; c.fillRect(-16, -106, 32, 2.4); c.fillRect(-11, -101, 22, 2); }
+  stick(c, 48, -90, 48, -78, INK, 1); ell(c, 48, -71, 5.4, 7, RED, 1.1); c.fillStyle = SIGN; c.fillRect(45, -72, 6, 1.6);
+  c.restore();
+}
+// Somebody passing by: one colour, or (with `skin`) a coat, a face and hair.
+function passer(c, x, y, s, col, bag = '', skin = '') {
+  c.save(); c.translate(x, y); c.scale(s, s);
+  c.fillStyle = 'rgba(0,0,0,.3)'; c.beginPath(); c.ellipse(0, 0.6, 9, 2.4, 0, 0, TAU); c.fill();
+  if (skin) {
+    box(c, -5, -9, 4, 9, 1.4, '#3b4250', 0.9); box(c, 1, -9, 4, 9, 1.4, '#3b4250', 0.9);
+    box(c, -7.6, -24, 15.2, 17, 5.6, col, 1.1); disc(c, 0, -30, 7.6, skin, 1.1);
+    c.beginPath(); c.arc(0, -31.4, 7.7, Math.PI, 0); c.closePath(); paint(c, '#2b211c', 1);
+  } else {
+    c.fillStyle = col; rr(c, -5, -9, 4, 9, 1.4); c.fill(); rr(c, 1, -9, 4, 9, 1.4); c.fill();
+    rr(c, -7.6, -24, 15.2, 17, 5.6); c.fill();
+    c.beginPath(); c.arc(0, -30, 7.6, 0, TAU); c.fill();
+  }
+  if (bag) box(c, 6.4, -13, 6.4, 7.4, 1, bag, 0.8);
+  c.restore();
+}
+
+// ---------- the first screen: the way into the night market ----------
+// One tall picture that moves: the moon over the town, stalls down both sides of the lane, lights
+// blinking across it, people coming and going, steam off the cart, and the owner waving beside it
+// with whoever has been met so far (`cast`). Paints into `cv`; returns frame(t), t in seconds.
+export function gateScene(cv, { cast = [], gold = false, xmas = false } = {}) {
+  const GW = 390, GH = 844, HZ = 392;
+  cv.width = GW * 2; cv.height = GH * 2;
+  const out = cv.getContext('2d');
+  const bg = document.createElement('canvas'); bg.width = cv.width; bg.height = cv.height;
+  const c0 = bg.getContext('2d'); c0.scale(2, 2);
+  let seed = 90210;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const roadX = (y, side) => { const f = (y - HZ) / (GH - HZ); return side < 0 ? 150 - f * 210 : 240 + f * 210; };
+  const star = Scene.prototype.star;
+
+  // ---- what stands still, painted once ----
+  let c = c0;
+  c.fillStyle = '#18202e'; c.fillRect(0, 0, GW, GH);
+  c.fillStyle = '#1f2a3d'; c.fillRect(0, 236, GW, HZ - 236);
+  c.fillStyle = '#273550'; c.fillRect(0, 322, GW, HZ - 322);
+  const stars = [];
+  for (let k = 0; k < 70; k++) { const x = rnd() * GW, y = rnd() * 330, r = 0.5 + rnd() * 1.1; if (k % 5 === 0) stars.push([x, y, r, rnd() * 6]); else { c.fillStyle = `rgba(255,250,240,${0.35 + rnd() * 0.55})`; c.fillRect(x, y, r, r); } }
+  disc(c, 322, 282, 31, '#ffe9a8', 2.2);
+  for (const [x, y, r] of [[310, 272, 6], [334, 292, 4.4], [326, 266, 2.6], [306, 296, 3]]) ell(c, x, y, r, r * 0.86, '#f0d37f', 0);
+  let bx = -8;
+  const wins = [];
+  while (bx < GW) {
+    const w = 26 + rnd() * 30, h = 34 + rnd() * 74;
+    c.fillStyle = '#111824'; c.fillRect(bx, HZ - h, w, h);
+    for (let wy = HZ - h + 7; wy < HZ - 8; wy += 9) for (let wx = bx + 5; wx < bx + w - 6; wx += 8) if (rnd() < 0.3) { const col = rnd() < 0.7 ? '#ffd98a' : '#bfe3f5'; if (rnd() < 0.12) wins.push([wx, wy, col, rnd() * 9]); else { c.fillStyle = col; c.fillRect(wx, wy, 3.6, 4.6); } }
+    if (rnd() < 0.4) { c.fillStyle = '#111824'; c.fillRect(bx + w * 0.3, HZ - h - 9, 10, 9); c.fillRect(bx + w * 0.3 + 2, HZ - h - 12, 6, 3); }
+    else if (rnd() < 0.5) { c.strokeStyle = '#111824'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(bx + w * 0.6, HZ - h); c.lineTo(bx + w * 0.6, HZ - h - 16); c.moveTo(bx + w * 0.6 - 5, HZ - h - 11); c.lineTo(bx + w * 0.6 + 5, HZ - h - 11); c.stroke(); }
+    bx += w + 1;
+  }
+  c.fillStyle = '#141a25'; c.fillRect(0, HZ, GW, GH - HZ);
+  c.beginPath(); c.moveTo(150, HZ); c.lineTo(240, HZ); c.lineTo(roadX(GH, 1), GH); c.lineTo(roadX(GH, -1), GH); c.closePath(); c.fillStyle = '#4b5361'; c.fill();
+  c.save(); c.clip();
+  for (let k = 1; k < 16; k++) { const y = HZ + (k / 16) ** 1.9 * (GH - HZ); c.fillStyle = 'rgba(0,0,0,.16)'; c.fillRect(0, y, GW, 1 + k * 0.12); }
+  for (let k = 0; k < 26; k++) { const f = rnd() ** 0.7, y = HZ + 8 + f * (GH - HZ - 8), x = roadX(y, -1) + rnd() * (roadX(y, 1) - roadX(y, -1)); c.fillStyle = 'rgba(255,255,255,.05)'; c.fillRect(x, y, 6 + f * 26, 1 + f * 1.4); }
+  c.fillStyle = 'rgba(255,225,150,.1)'; c.beginPath(); c.ellipse(195, 664, 190, 40, 0, 0, TAU); c.fill();
+  c.restore();
+  c.strokeStyle = INK; c.lineWidth = 2;
+  c.beginPath(); c.moveTo(150, HZ); c.lineTo(roadX(GH, -1), GH); c.moveTo(240, HZ); c.lineTo(roadX(GH, 1), GH); c.stroke();
+  const STALLS = [[116, 426, 0.46, 4, -12, '#f0c9a0'], [274, 426, 0.46, 1, 12, '#e8a54b'], [62, 506, 0.8, 2, 14, '#e8a54b'], [328, 506, 0.8, 3, -14, '#d98c5a'], [-6, 632, 1.3, 0, 16, '#e8a54b'], [396, 632, 1.3, 6, -16, '#f0c9a0']];
+  for (const [x, y, s, k, cook, food] of STALLS) frontStall(c, x, y, s, KIND[k], cook, food);
+
+  // ---- what moves ----
+  const WIRES = [[96, 376, 294, 376, 9, 9, 2.2], [22, 404, 368, 404, 13, 10, 3.6], [-10, 430, 400, 430, 18, 9, 5.4]];
+  const COLS = [SIGN, RED, PAPER, '#58b7e0'];
+  const lights = (t) => {
+    WIRES.forEach(([x0, y0, x1, y1, sag, n, r], w) => {
+      const sway = Math.sin(t * 0.9 + w * 1.7) * 1.4;
+      c.strokeStyle = INK; c.lineWidth = 1 + r * 0.14; c.beginPath(); c.moveTo(x0, y0); c.quadraticCurveTo((x0 + x1) / 2 + sway, (y0 + y1) / 2 + sag * 2, x1, y1); c.stroke();
+      for (let k = 0; k < n; k++) {
+        const f = (k + 0.5) / n, x = x0 + (x1 - x0) * f + sway * 4 * f * (1 - f) * 0.5, y = y0 + (y1 - y0) * f + sag * 4 * f * (1 - f) + r * 0.8;
+        const on = (Math.floor(t * 1.6) + k + w) % 3 !== 0;
+        if (on) { c.fillStyle = 'rgba(255,240,190,.2)'; c.beginPath(); c.arc(x, y, r * 2.3, 0, TAU); c.fill(); }
+        disc(c, x, y, r, on ? COLS[k % 4] : '#5d6470', 0.6 + r * 0.14);
+      }
+    });
+  };
+  const WALK = [[0.02, 0.3, 0, '', 1], [0.31, 0.62, 1, SIGN, -1], [0.55, 0.44, 0, '', 1], [0.74, 0.36, 2, PAPER, -1], [0.16, 0.7, 1, RED, 1], [0.9, 0.52, 0, '', -1], [0.43, 0.26, 2, '', 1], [0.66, 0.74, 1, '', -1]];
+  const walkers = (t) => {
+    const list = WALK.map(([p, lane, shade, bag, dir]) => {
+      let u = (t * 0.022 + p) % 1; if (dir < 0) u = 1 - u;
+      return { f: 0.03 + u * 0.3, u, lane, shade, bag, p };
+    }).sort((a, b) => a.f - b.f);
+    for (const w of list) {
+      const y = HZ + w.f * (GH - HZ), x = roadX(y, -1) + w.lane * (roadX(y, 1) - roadX(y, -1)), s = 0.36 + w.f * 2.3;
+      c.globalAlpha = Math.min(1, w.u * 9, (1 - w.u) * 9);
+      passer(c, x, y + 20 - Math.abs(Math.sin(t * 5 + w.p * 20)) * 1.6 * s, s, ['#0f141d', '#141b28', '#1a2231'][w.shade], w.bag);
+    }
+    c.globalAlpha = 1;
+  };
+  const cart = (t) => {
+    c.save(); c.translate(112, 640); c.scale(1.32, 1.32);
+    c.fillStyle = 'rgba(0,0,0,.34)'; c.beginPath(); c.ellipse(0, 1, 52, 7, 0, 0, TAU); c.fill();
+    box(c, -40, -46, 80, 36, 3, '#f2681f', 1.6);
+    c.fillStyle = '#c44d10'; c.fillRect(-39, -18, 78, 7);
+    box(c, -30, -41, 60, 17, 2, PAPER, 1.2);
+    ell(c, -2, -32.4, 12, 6, '#e8a54b', 1.2); poly(c, [[9, -32.4], [17, -38], [17, -27]], '#c97a35', 1.1); disc(c, -8, -33.6, 1.1, INK, 0);
+    c.strokeStyle = '#c97a35'; c.lineWidth = 0.9; for (const x of [-3, 1, 5]) { c.beginPath(); c.arc(x, -32.4, 3.4, -1, 1); c.stroke(); }
+    for (const x of [-24, 24]) { disc(c, x, -7, 9, '#22262e', 1.6); disc(c, x, -7, 3.4, '#8a909b', 1); }
+    box(c, -45, -53, 90, 8, 2, IRON, 1.4);
+    for (let k = 0; k < 5; k++) { ell(c, -30 + k * 14, -56.4, 5.6, 3.2, '#e8a54b', 1); poly(c, [[-25 + k * 14, -56.4], [-21.4 + k * 14, -59], [-21.4 + k * 14, -54]], '#c97a35', 0.8); }
+    stick(c, -41, -53, -41, -106, IRON, 2.2); stick(c, 41, -53, 41, -106, IRON, 2.2);
+    for (let k = 0; k < 8; k++) { c.beginPath(); c.arc(-45.5 + k * 13, -104, 6.5, 0, Math.PI); c.closePath(); paint(c, k % 2 ? PAPER : RED, 1.1); }
+    box(c, -52, -120, 104, 16, 3, RED, 1.6);
+    c.fillStyle = PAPER; for (let k = 0; k < 5; k++) c.fillRect(-42 + k * 21, -119, 9, 14);
+    box(c, -52, -120, 104, 16, 3, 'rgba(0,0,0,0)', 1.6);
+    const sw = Math.sin(t * 1.7) * 0.12;
+    c.save(); c.translate(34, -104); c.rotate(sw); stick(c, 0, 0, 0, 12, INK, 1); ell(c, 0, 19, 5.6, 7.4, SIGN, 1.2); c.fillStyle = RED; c.fillRect(-3, 18, 6, 1.6); c.restore();
+    puff(c, -12, -64, t * 0.5 + 0.15, 3); puff(c, 6, -70, t * 0.5 + 0.5, 3); puff(c, -2, -82, t * 0.5 + 0.8, 2);
+    c.restore();
+  };
+  const SPOT = [[272, 628], [318, 644], [352, 624], [296, 658], [30, 658], [372, 656]];
+  const folk = cast.slice(0, SPOT.length).map((who, k) => [who, ...SPOT[k], k]).sort((a, b) => a[2] - b[2]);
+  const flies = []; for (let k = 0; k < 14; k++) flies.push([rnd() * GW, 440 + rnd() * 200, rnd() * 6]);
+
+  return (t) => {
+    c = out;
+    c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(bg, 0, 0); c.setTransform(2, 0, 0, 2, 0, 0);
+    for (const [x, y, r, p] of stars) { c.fillStyle = `rgba(255,250,240,${0.5 + 0.45 * Math.sin(t * 1.6 + p)})`; c.fillRect(x, y, r + 0.4, r + 0.4); }
+    for (const [x, y, r, p] of [[52, 44, 3.4, 0], [338, 96, 2.8, 2], [196, 262, 3, 4], [28, 214, 2.6, 1]]) { c.fillStyle = '#ffe9a8'; star.call(null, c, x, y, r * (0.8 + 0.25 * Math.sin(t * 2 + p)), t + p); }
+    for (const [x, y, w, sp] of [[70, 300, 54, 5], [262, 338, 40, 3.4], [-6, 252, 40, 2.4]]) { const cx = ((x + t * sp + 60) % (GW + 120)) - 60; c.fillStyle = '#2c3a55'; rr(c, cx, y, w, 9, 4.5); c.fill(); rr(c, cx + w * 0.22, y - 6, w * 0.5, 9, 4.5); c.fill(); }
+    for (const [x, y, col, p] of wins) if (Math.sin(t * 0.35 + p) > -0.3) { c.fillStyle = col; c.fillRect(x, y, 3.6, 4.6); }
+    for (const [x, y, s, , cook] of STALLS) { c.save(); c.translate(x, y); c.scale(s, s); puff(c, -cook, -70, t * 0.45 + s, 3); puff(c, -cook + 8, -76, t * 0.45 + 0.4 + s, 2); c.restore(); }
+    walkers(t); lights(t); cart(t);
+    for (const [who, x, y, k] of folk) {
+      const hop = Math.abs(Math.sin(t * 2.2 + k * 1.3)) * 2.4;
+      c.fillStyle = 'rgba(0,0,0,.3)'; c.beginPath(); c.ellipse(x, y + 1, 17, 4, 0, 0, TAU); c.fill();
+      c.save(); c.translate(x, y - hop); c.scale(1.9, 1.9); drawFolk(c, who, 'joy'); c.restore();
+    }
+    c.fillStyle = 'rgba(0,0,0,.34)'; c.beginPath(); c.ellipse(222, 655, 25, 6, 0, 0, TAU); c.fill();
+    c.save(); c.translate(222, 654 - Math.abs(Math.sin(t * 2.6)) * 2); c.scale(2.7, 2.7);
+    drawOwner(c, { mood: 'cheer', wave: true, gold, t });
+    if (xmas) { poly(c, [[-8.6, -36.2], [8.6, -36.2], [9.8, -50.4]], RED, 1.2); box(c, -9.8, -38.8, 19.6, 4.6, 2.3, '#ffffff', 1.1); disc(c, 10.6, -51, 2.7, '#ffffff', 1); }
+    c.restore();
+    for (const [x, y, p] of flies) { const fx = x + Math.sin(t * 0.6 + p) * 9, fy = y + Math.cos(t * 0.8 + p * 2) * 6, a = 0.5 + 0.5 * Math.sin(t * 2.4 + p * 3); c.fillStyle = `rgba(255,243,150,${0.22 * a})`; c.beginPath(); c.arc(fx, fy, 4.2, 0, TAU); c.fill(); c.fillStyle = `rgba(255,243,154,${0.3 + 0.7 * a})`; c.beginPath(); c.arc(fx, fy, 1.3, 0, TAU); c.fill(); }
+  };
+}
+
+// ---------- opening a stall: three small pictures, one per panel ----------
+// `kind` says what the panel shows (see shops.js); the alley gives the colours, the weather and the
+// people, the slot gives the building and the dish.
+const WEATHER = {
+  moon: (c, r) => { disc(c, 236, 34, 20, '#ffe9a8', 1.6); c.strokeStyle = 'rgba(255,255,255,.5)'; c.lineWidth = 1.6; c.lineCap = 'round'; for (let k = 0; k < 6; k++) { const x = 20 + r() * 200, y = 20 + r() * 70; c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + 16, y - 5, x + 30, y); c.stroke(); } },
+  dusk: (c) => { c.fillStyle = '#f5a04a'; c.fillRect(0, 0, 300, 60); c.fillStyle = '#f7c26a'; c.fillRect(0, 60, 300, 34); disc(c, 220, 86, 30, '#ffe27a', 1.8); },
+  snow: (c, r) => { for (let k = 0; k < 46; k++) disc(c, r() * 300, r() * 150, 1.2 + r() * 2, '#ffffff', 0); c.fillStyle = '#ffffff'; c.beginPath(); c.ellipse(60, 100, 60, 8, 0, 0, TAU); c.ellipse(240, 102, 70, 9, 0, 0, TAU); c.fill(); },
+  blossom: (c, r) => { for (let k = 0; k < 34; k++) ell(c, r() * 300, r() * 150, 3.4, 2, k % 3 ? '#f8bcd0' : '#ffffff', 0, r() * 3); },
+  rain: (c, r) => { c.strokeStyle = 'rgba(190,220,245,.75)'; c.lineWidth = 1.5; c.lineCap = 'round'; for (let k = 0; k < 60; k++) { const x = r() * 320, y = r() * 150; c.beginPath(); c.moveTo(x, y); c.lineTo(x - 5, y + 13); c.stroke(); } for (let k = 0; k < 5; k++) { c.strokeStyle = 'rgba(255,255,255,.3)'; c.beginPath(); c.ellipse(30 + r() * 240, 118 + r() * 24, 9, 2.4, 0, 0, TAU); c.stroke(); } },
+  sea: (c) => { c.fillStyle = '#8fd0ee'; c.fillRect(0, 0, 300, 70); disc(c, 232, 30, 17, '#ffe27a', 1.6); c.fillStyle = '#2f8bb5'; c.fillRect(0, 70, 300, 26); c.strokeStyle = '#ffffff'; c.lineWidth = 1.6; c.lineCap = 'round'; for (let k = 0; k < 7; k++) { const x = 12 + k * 42, y = 76 + (k % 2) * 9; c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + 8, y - 5, x + 16, y); c.stroke(); } },
+  maple: (c, r) => { for (let k = 0; k < 30; k++) { c.save(); c.translate(r() * 300, r() * 150); c.rotate(r() * 6); poly(c, [[0, -5], [2, -1.6], [5, -1], [2.4, 1.4], [3, 5], [0, 3], [-3, 5], [-2.4, 1.4], [-5, -1], [-2, -1.6]], ['#d8452b', '#f5a021', '#c9541f'][k % 3], 0.6); c.restore(); } },
+  fest: (c, r) => { for (const [x, y, col] of [[70, 36, SIGN], [228, 30, '#f08aa8'], [150, 54, '#58b7e0']]) { c.strokeStyle = col; c.lineWidth = 2; c.lineCap = 'round'; for (let k = 0; k < 12; k++) { const a = (k * TAU) / 12; c.beginPath(); c.moveTo(x + Math.cos(a) * 7, y + Math.sin(a) * 7); c.lineTo(x + Math.cos(a) * 22, y + Math.sin(a) * 22); c.stroke(); } disc(c, x, y, 2.6, PAPER, 0); } },
+};
+const cutCache = new Map();
+export function cutPic(alleyId, i, kind, gold = false) {
+  const key = [alleyId, i, kind, gold].join('|');
+  if (cutCache.has(key)) return cutCache.get(key);
+  const theme = THEMES.find((t) => t.id === alleyId) || THEMES[0], n = THEMES.indexOf(theme);
+  const shop = SHOPS[alleyId][i], dish = dishOf(alleyId, i), K = KIND[i];
+  const PW = 300, PH = 150, cv = document.createElement('canvas');
+  cv.width = PW * 2; cv.height = PH * 2;
+  const c = cv.getContext('2d'); c.scale(2, 2);
+  let seed = 31 + n * 97 + i * 13 + kind.length * 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const lane = () => { c.fillStyle = theme.ground; c.fillRect(0, 0, PW, PH); c.fillStyle = theme.street; c.fillRect(0, 96, PW, PH - 96); c.fillStyle = theme.curb; c.fillRect(0, 94, PW, 4); for (let k = 0; k < 9; k++) { c.fillStyle = 'rgba(0,0,0,.1)'; c.fillRect(rnd() * PW, 102 + rnd() * 44, 14 + rnd() * 20, 1.4); } };
+  const owner = (x, y, s, mood, flip = false) => { c.fillStyle = 'rgba(0,0,0,.28)'; c.beginPath(); c.ellipse(x, y + 1, 9 * s, 2.4 * s, 0, 0, TAU); c.fill(); c.save(); c.translate(x, y); c.scale(flip ? -s : s, s); drawOwner(c, { mood, wave: mood === 'cheer', gold, t: 0.3 }); c.restore(); };
+  const bubble = (x, y, rx, ry, tx, ty) => { for (const [f, r] of [[0.82, 2.2], [0.62, 3.6]]) disc(c, tx + (x - tx) * f * 0.5 + (x - tx) * 0.2, ty + (y + ry - ty) * f, r, '#ffffff', 1.2); ell(c, x, y, rx, ry, '#ffffff', 1.6); };
+  const COAT = ['#2a62c9', '#d8342b', '#2f9e6b', '#f5b921', '#8a5a9a', '#f2681f'];
+
+  if (kind === 'look') {            // a lot to let, and the owner sizing it up
+    lane();
+    c.fillStyle = 'rgba(0,0,0,.18)'; c.fillRect(150, 36, 122, 60);
+    c.setLineDash([6, 5]); c.strokeStyle = PAPER; c.lineWidth = 2; c.strokeRect(150, 36, 122, 60); c.setLineDash([]);
+    for (let k = 0; k < 5; k++) { c.fillStyle = 'rgba(255,255,255,.12)'; c.fillRect(160 + rnd() * 96, 74 + rnd() * 18, 8, 2); }
+    stick(c, 211, 96, 211, 60, INK, 3); box(c, 186, 40, 50, 24, 2, SIGN, 1.6); label(c, '임대', 211, 53, 15, INK);
+    c.save(); c.translate(258, 28); c.scale(0.5, 0.5); disc(c, 0, 0, 22, PAPER, 2.6); dish(c); c.restore();
+    owner(84, 136, 2.3, 'smile');
+    box(c, 96, 96, 14, 18, 1.4, PAPER, 1.1); c.fillStyle = INK; for (const y of [101, 105, 109]) c.fillRect(99, y, 8, 1);
+  } else if (kind === 'think') {    // the owner and the dish in her head
+    c.fillStyle = '#f4ead5'; c.fillRect(0, 0, PW, PH);
+    c.fillStyle = K.a; c.globalAlpha = 0.16; for (let k = 0; k < 9; k++) c.fillRect(k * 36 - 6, 0, 18, PH); c.globalAlpha = 1;
+    c.fillStyle = '#d9cdb2'; c.fillRect(0, 128, PW, 22); c.fillStyle = INK; c.fillRect(0, 127, PW, 1.6);
+    bubble(196, 58, 74, 46, 96, 92);
+    c.save(); c.translate(196, 60); c.scale(2.6, 2.6); dish(c); c.restore();
+    owner(70, 140, 2.5, 'smile');
+  } else if (kind === 'crowd') {    // the people of this alley, passing
+    lane();
+    [[10, KIND[(i + 2) % 8]], [206, KIND[(i + 5) % 8]]].forEach(([x, B]) => { box(c, x + 4, 46, 76, 48, 2, B.wall, 1.4); box(c, x + 10, 56, 64, 22, 1.5, '#fff3c4', 1.1); for (let k = 0; k < 7; k++) { c.beginPath(); c.arc(x + 6 + k * 12, 46, 6, 0, Math.PI); c.closePath(); paint(c, k % 2 ? B.b : B.a, 1.1); } box(c, x, 33, 84, 13, 2, B.a, 1.4); });
+    for (const [x, y, s, k] of [[44, 118, 1.25, 0], [262, 116, 1.2, 3], [206, 124, 1.35, 5]]) passer(c, x, y, s, COAT[(k + i) % 6], k % 2 ? PAPER : '', '#f8cfa8');
+    [[alleyId, 150, 140], [`${alleyId}-a`, 96, 134], [`${alleyId}-b`, 236, 142]].forEach(([who, x, y]) => { c.fillStyle = 'rgba(0,0,0,.28)'; c.beginPath(); c.ellipse(x, y + 1, 15, 3.6, 0, 0, TAU); c.fill(); c.save(); c.translate(x, y); c.scale(1.9, 1.9); drawFolk(c, who, who === alleyId ? 'joy' : 'smile'); c.restore(); });
+    ell(c, 196, 34, 26, 19, '#ffffff', 1.6); poly(c, [[180, 48], [170, 62], [190, 51]], '#ffffff', 1.4); c.fillStyle = '#ffffff'; c.fillRect(180, 45, 10, 5);
+    c.save(); c.translate(196, 35); c.scale(0.8, 0.8); dish(c); c.restore(); label(c, '?', 216, 24, 15, RED);
+  } else if (kind === 'count') {    // the sums, on the back of a receipt
+    c.fillStyle = '#b98a5a'; c.fillRect(0, 0, PW, PH);
+    c.fillStyle = 'rgba(0,0,0,.08)'; for (let k = 0; k < 7; k++) c.fillRect(0, 12 + k * 22, PW, 2);
+    c.save(); c.translate(96, 76); c.rotate(-0.06);
+    c.fillStyle = 'rgba(0,0,0,.2)'; c.fillRect(-64, -56, 136, 122);
+    box(c, -68, -60, 136, 122, 2, PAPER, 1.6);
+    c.fillStyle = '#b9d6ea'; for (let k = 0; k < 6; k++) c.fillRect(-58, -34 + k * 15, 116, 1.2);
+    c.fillStyle = RED; c.fillRect(-36, -58, 1.2, 118);
+    c.fillStyle = INK; for (let k = 0; k < 5; k++) { c.fillRect(-30, -42 + k * 15, 28 + rnd() * 26, 2.6); c.fillRect(34, -42 + k * 15, 16 + rnd() * 8, 2.6); }
+    c.fillStyle = RED; c.fillRect(22, 36, 34, 3); c.fillRect(22, 41, 34, 1.4);
+    c.save(); c.translate(-50, -40); c.scale(0.32, 0.32); dish(c); c.restore();
+    c.restore();
+    for (const [x, hgt] of [[196, 5], [220, 8], [244, 3]]) for (let k = 0; k < hgt; k++) { ell(c, x, 126 - k * 5, 11, 4, '#d9a520', 1.1); ell(c, x, 124.6 - k * 5, 11, 4, SIGN, 1.1); }
+    box(c, 204, 24, 62, 56, 4, '#3b4250', 1.6); box(c, 210, 30, 50, 14, 2, '#cfe6c8', 1.1);
+    for (let r = 0; r < 3; r++) for (let q = 0; q < 4; q++) box(c, 210 + q * 13, 49 + r * 10, 10.6, 7.4, 1.4, q === 3 ? RED : PAPER, 0.9);
+    c.save(); c.translate(160, 40); c.rotate(0.5); box(c, -3, -30, 6, 50, 2, SIGN, 1.2); poly(c, [[-3, 20], [3, 20], [0, 29]], '#f8cfa8', 1.1); c.restore();
+  } else if (kind === 'weather') {  // what the air is like here
+    lane();
+    WEATHER[alleyId]?.(c, rnd);
+    c.fillStyle = theme.street; c.fillRect(0, 98, PW, PH - 98); c.fillStyle = theme.curb; c.fillRect(0, 94, PW, 4);
+    if (alleyId === 'snow') { c.fillStyle = '#ffffff'; c.beginPath(); c.ellipse(60, 100, 60, 7, 0, 0, TAU); c.ellipse(240, 101, 70, 8, 0, 0, TAU); c.fill(); for (let k = 0; k < 14; k++) disc(c, rnd() * 300, 100 + rnd() * 50, 1.4 + rnd() * 1.6, '#ffffff', 0); }
+    if (alleyId === 'rain') { c.strokeStyle = 'rgba(190,220,245,.75)'; c.lineWidth = 1.5; for (let k = 0; k < 22; k++) { const x = rnd() * 320, y = 96 + rnd() * 54; c.beginPath(); c.moveTo(x, y); c.lineTo(x - 5, y + 13); c.stroke(); } }
+    owner(120, 138, 2.4, alleyId === 'dusk' || alleyId === 'fest' || alleyId === 'blossom' ? 'cheer' : 'smile');
+    if (alleyId === 'rain') { stick(c, 142, 128, 142, 60, INK, 2.4); c.beginPath(); c.arc(142, 64, 40, Math.PI, 0); c.closePath(); paint(c, RED, 1.6); c.fillStyle = PAPER; c.beginPath(); c.moveTo(142, 64); c.arc(142, 64, 40, Math.PI * 1.25, Math.PI * 1.5); c.closePath(); c.fill(); }
+    passer(c, 226, 132, 1.5, COAT[(i + 1) % 6], '', '#f8cfa8'); passer(c, 258, 126, 1.3, COAT[(i + 4) % 6], PAPER, '#f8cfa8');
+  } else {                          // cook, queue: the stall itself at work
+    lane();
+    const line = kind === 'queue', sx = line ? 78 : 118;
+    frontStall(c, sx, 142, 1.22, K, line ? -14 : 14, dish, theme.pool);
+    label(c, shop.name, sx, 142 - 103 * 1.22 + 1, shop.name.length > 4 ? 10.5 : 14, INK);
+    c.save(); c.translate(sx + (line ? 14 : -14) * 1.22, 142 - 49 * 1.22); c.scale(1.5, 1.5); puff(c, 0, 0, 0.2, 3); puff(c, 6, -6, 0.6, 3); c.restore();
+    if (line) {
+      for (let k = 0; k < 5; k++) passer(c, 160 + k * 27, 140 - (k % 2) * 4, 1.5 - k * 0.04, COAT[(k + i) % 6], k === 2 ? SIGN : '', '#f8cfa8');
+      for (const [x, y] of [[172, 62], [226, 54]]) { c.save(); c.translate(x, y); c.scale(0.5, 0.5); disc(c, 0, 0, 22, PAPER, 2.4); dish(c); c.restore(); }
+    } else {
+      c.beginPath(); for (let k = 0; k < 24; k++) { const a = (k * TAU) / 24, q = k % 2 ? 25 : 36; c.lineTo(214 + Math.cos(a) * q, 46 + Math.sin(a) * q); } c.closePath(); paint(c, SIGN, 1.8);
+      c.save(); c.translate(214, 47); c.scale(1.25, 1.25); dish(c); c.restore();
+      owner(262, 144, 2.1, 'cheer', true);
+    }
+  }
+  const url = cv.toDataURL('image/png');
+  cutCache.set(key, url);
+  return url;
 }

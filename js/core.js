@@ -9,6 +9,10 @@ export const VERSION = 1;
 
 // price: coins per serving at taste 1 · unlock: rent to open · time: seconds per serving.
 // Stall i sits in row floor(i / 2), left (even) or right (odd) of the street. Row 0 is nearest the gate.
+import { SHOPS } from './shops.js';
+
+// The eight slots of an alley, cheapest first. What is sold in a slot depends on the alley (see
+// shops.js); `name` here is only the first alley's, kept for old callers.
 export const STALLS = [
   { id: 'bung', name: '붕어빵', price: 4, unlock: 0, time: 1.6 },
   { id: 'eomuk', name: '어묵', price: 30, unlock: 200, time: 1.8 },
@@ -138,6 +142,9 @@ export const tierName = (taste) => TIERS[Math.min(TIERS.length - 1, Math.floor((
 export const alleyAt = (n) => ALLEYS[(n - 1) % ALLEYS.length];        // n counts from 1
 export const alleyOf = (g) => alleyAt(g.alley);
 export const lapOf = (g) => Math.floor((g.alley - 1) / ALLEYS.length) + 1;
+// What slot i sells in the alley the game is in (or in the alley given).
+export const shopOf = (g, i, id = alleyOf(g).id) => SHOPS[id][i];
+export const stallName = (g, i) => shopOf(g, i).name;
 export const storyDone = (g) => g.alley > ALLEYS.length;             // every alley visited once
 // The current alley's bonus for `key`, or `none` when its trait is something else.
 const trait = (g, key, none) => (alleyOf(g).trait === key ? alleyOf(g).by : none);
@@ -209,6 +216,7 @@ export function newGame(seed = (Math.random() * 2 ** 32) >>> 0) {
     found: [],                         // ids from FINDS
     story: {},                         // chapters read, by alley id
     side: {},                          // neighbours' chapters read, by sideId
+    ledger: 0,                         // pages of the owner's own story read (one per alley)
     caps: [],                          // bottle caps held, by capId
     daily: { day: '', streak: 0 },     // the last day stamped ("2026-12-24"), and how many days in a row
     ad: { day: '', n: {} },            // rewarded offers taken on that day
@@ -534,6 +542,24 @@ export function sideReady(g, k) {
   const n = sideAt(g, k) + 1;
   return n <= SIDE_CH && openStalls(g).length >= SIDE_NEED[k][n - 1] ? n : 0;
 }
+// The owner's ledger: page n belongs to the nth alley. It can be read once that alley has been
+// reached and, while still in it for the first time, once `ledgerNeed` of its stalls are open.
+export const LEDGER_NEED = 4;
+export function ledgerReady(g) {
+  const n = g.ledger + 1;
+  if (n > ALLEYS.length || n > g.alley) return 0;
+  if (n === g.alley && g.stalls.filter((s) => s.open).length < LEDGER_NEED) return 0;
+  return n;
+}
+export function readLedger(g) {
+  const n = ledgerReady(g);
+  if (!n) return null;
+  const reward = Math.ceil(Math.max(RULES.storyMin, baseRate(g) * RULES.storySec));
+  g.ledger = n;
+  addCoins(g, reward);
+  return { n, reward };
+}
+
 export function readSide(g, k) {
   const n = sideReady(g, k);
   if (!n) return null;
@@ -669,7 +695,7 @@ export function moveAlley(g) {
   fresh.seenEnd = g.seenEnd;
   fresh.busIn = RULES.busGapMin * (alleyAt(fresh.alley).trait === 'bus' ? alleyAt(fresh.alley).by : 1);
   fresh.ups.night = g.ups.night;     // the night staff come along
-  fresh.story = g.story; fresh.side = g.side; fresh.caps = g.caps;
+  fresh.story = g.story; fresh.side = g.side; fresh.caps = g.caps; fresh.ledger = g.ledger;
   fresh.quest = g.quest;
   fresh.found = g.found; fresh.daily = g.daily; fresh.ad = g.ad; fresh.promo = g.promo; fresh.giftIn = g.giftIn;
   fresh.stats = { ...g.stats, earnedRun: 0, prestiges: g.stats.prestiges + 1 };
@@ -719,8 +745,8 @@ export function currentGoal(g) {
   return GOALS[g.goal] ?? { kind: 'more', n: 3000, min: 0 };
 }
 
-export function goalText(goal) {
-  const s = goal.stall != null ? STALLS[goal.stall].name : '';
+export function goalText(goal, g = null) {
+  const s = goal.stall != null ? (g ? stallName(g, goal.stall) : STALLS[goal.stall].name) : '';
   switch (goal.kind) {
     case 'taste': return `${s} 맛 ${goal.n}단계`;
     case 'speed': return `${s} 손놀림 ${goal.n}단계`;
@@ -780,7 +806,7 @@ export function serialize(g) {
     stats: { ...g.stats },
     ups: { ...g.ups },
     bus: null, busLeft: 0, gift: null,
-    story: { ...g.story }, side: { ...g.side }, caps: [...g.caps],
+    story: { ...g.story }, side: { ...g.side }, caps: [...g.caps], ledger: g.ledger,
     found: [...g.found], daily: { ...g.daily }, ad: { day: g.ad.day, n: { ...g.ad.n } },
     quest: { day: g.quest.day, all: g.quest.all, list: g.quest.list.map((q) => ({ ...q })) },
   };
@@ -817,6 +843,7 @@ export function deserialize(data) {
   for (const a of ALLEYS) { const n = Math.floor(num(data.story?.[a.id], 0)); if (n > 0) g.story[a.id] = Math.min(CHAPTERS, n); }
   for (const a of ALLEYS) for (let k = 0; k < SIDES; k++) { const n = Math.floor(num(data.side?.[sideId(a.id, k)], 0)); if (n > 0) g.side[sideId(a.id, k)] = Math.min(SIDE_CH, n); }
   for (const a of ALLEYS) for (let t = 0; t < CAPS; t++) if (Array.isArray(data.caps) && data.caps.includes(capId(a.id, t))) g.caps.push(capId(a.id, t));
+  g.ledger = Math.min(ALLEYS.length, Math.max(0, Math.floor(num(data.ledger, 0))));
   g.daily = { day: text(data.daily?.day), streak: Math.max(0, Math.floor(num(data.daily?.streak, 0))) };
   g.ad = { day: text(data.ad?.day), n: {} };
   const ql = Array.isArray(data.quest?.list) ? data.quest.list.filter((q) => q && MISSIONS[q.id]).slice(0, QUESTS) : [];

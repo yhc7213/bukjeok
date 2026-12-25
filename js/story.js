@@ -1,6 +1,7 @@
 // 북적 — the words of the story: who the owner is, what they say on arriving in each alley,
 // their chatter while the stalls run, and the epilogue. No DOM and no rules here.
 import * as C from './core.js';
+import { SHOPS } from './shops.js';
 
 // The owner started with one 붕어빵 cart, and the nickname stuck.
 export const OWNER = '붕 사장님';
@@ -26,12 +27,12 @@ export const arriveLines = (g) => ARRIVE[C.alleyOf(g).id];
 // Short remarks while the alley runs. The first that applies is a hint; otherwise small talk.
 const SMALL_TALK = {
   moon: ['달이 밝으니 붕어빵이 더 노릇해 보여요', '오늘도 불 켰습니다'],
-  dusk: ['노을 질 때가 제일 바빠요', '퇴근길엔 어묵 국물이죠'],
-  snow: ['눈 오는 날엔 호떡이죠', '손 시려도 장사는 신나요'],
-  blossom: ['꽃잎이 떡볶이에 앉겠어요', '꽃구경도 식후경!'],
+  dusk: ['노을 질 때가 제일 바빠요', '퇴근길엔 토스트 한 장이죠'],
+  snow: ['눈 오는 날엔 호빵이죠', '손 시려도 장사는 신나요'],
+  blossom: ['꽃잎이 솜사탕에 앉겠어요', '꽃구경도 식후경!'],
   rain: ['빗소리에 전 부치고 싶네요', '천막 밑으로 들어오세요'],
-  sea: ['바닷바람에 통닭 냄새가 솔솔', '파도 소리 들으며 한 꼬치!'],
-  maple: ['단풍보다 닭꼬치가 더 빨개요', '낙엽 쓸 틈이 없네요'],
+  sea: ['바닷바람에 쥐포 냄새가 솔솔', '파도 소리 들으며 한 마리!'],
+  maple: ['단풍보다 더덕구이가 더 빨개요', '낙엽 쓸 틈이 없네요'],
   fest: ['축제엔 역시 먹거리죠', '폭죽보다 우리 골목이 더 환해요'],
 };
 const ANY_TALK = ['손님이 왕이죠', '맛있게 드세요!', '오늘 장사 잘 되네요', '또 오세요!', '가게를 누르면 내가 거들어요'];
@@ -41,14 +42,14 @@ export function chatter(g, flow, pick) {
   const goal = C.currentGoal(g);
   if (C.goalProgress(g, goal).done) return '목표 달성! 위쪽 쪽지를 눌러요';
   const next = g.stalls.findIndex((s, i) => !s.open && C.canOpen(g, i));
-  if (next >= 0 && g.coins >= C.openCost(next)) return `${C.STALLS[next].name} 자리, 계약할 돈이 모였어요!`;
+  if (next >= 0 && g.coins >= C.openCost(next)) return `${C.stallName(g, next)} 자리, 계약할 돈이 모였어요!`;
   let worst = -1, worstLoss = 0.2;
   for (const f of flow) {
     const s = g.stalls[f.stall];
     const loss = f.offered > 0 ? 1 - f.perSec / f.offered : 0;
     if (loss > worstLoss && (s.speed < C.RULES.speedMax || s.seats < C.RULES.seatsMax)) { worst = f.stall; worstLoss = loss; }
   }
-  if (worst >= 0 && pick < 0.7) return `${C.STALLS[worst].name} 줄이 넘쳐요. 손놀림을 올려요!`;
+  if (worst >= 0 && pick < 0.7) return `${C.stallName(g, worst)} 줄이 넘쳐요. 손놀림을 올려요!`;
   if (C.canMove(g) && pick < 0.25) return '슬슬 새 골목으로 떠나 볼까요?';
   const lines = [...SMALL_TALK[C.alleyOf(g).id], ...ANY_TALK];
   return lines[Math.floor(pick * lines.length) % lines.length];
@@ -113,6 +114,7 @@ export const POKES = ['네?', '왜요?', '간지러워요!', '장사해야 하�
 // Every line the canvas may draw, so the signboard font can be fetched for all of them up front.
 export const CANVAS_TEXT = [
   ...Object.values(SMALL_TALK).flat(), ...ANY_TALK,
+  ...Object.values(SHOPS).flat().map((s) => s.name), '장부에 적을 게 생겼어요 임대 ?',
   '목표 달성! 위쪽 쪽지를 눌러요 자리, 계약할 돈이 모였어요 줄이 넘쳐요. 손놀림을 올려요 슬슬 새 골목으로 떠나 볼까요?',
   '어서 오세요! 버스 왔어요! 얼른 맞이해요 개업 축하해요 가격 2배 고마워요 내가 거들게요 영차 도착!',
   '북적 야시장 임대 맛 소문 24시 단체 손님! 눌러요 축제',

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#232b38">
+  <meta name="description" content="붕어빵 노점 하나로 시작해 북적이는 야시장 골목을 키우는 타이쿤 게임">
+  <meta name="google-adsense-account" content="ca-pub-8214025363168207">
+  <title>북적</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main id="app">
+
+    <header class="hud">
+      <div class="purse" id="purse">
+        <i class="coin" aria-hidden="true"></i>
+        <div class="purse-nums">
+          <b id="coins">0</b>
+          <small id="rate">초당 0</small>
+        </div>
+      </div>
+      <button class="chip" id="rumorChip" aria-label="소문 보너스"><span id="rumorText">소문 ×1.00</span></button>
+      <button class="icon-btn" id="soundBtn" aria-label="소리 켜고 끄기"></button>
+      <button class="icon-btn" id="helpBtn" aria-label="도움말과 설정">?</button>
+    </header>
+
+    <div class="strip">
+    <button class="goal" id="goal" aria-live="polite">
+      <span class="goal-tag">목표</span>
+      <span class="goal-main">
+        <span class="goal-text" id="goalText"></span>
+        <span class="goal-bar"><i id="goalFill"></i></span>
+      </span>
+      <span class="goal-reward" id="goalReward"></span>
+    </button>
+    <button class="boost" id="boostBtn" aria-label="호객 — 잠깐 손님을 더 불러요">
+      <svg viewBox="0 0 36 36" aria-hidden="true"><circle class="ring-bg" cx="18" cy="18" r="16"/><circle class="ring" id="boostRing" cx="18" cy="18" r="16"/></svg>
+      <span id="boostText">호객</span>
+    </button>
+    </div>
+
+    <section class="stage">
+      <canvas id="scene" aria-label="야시장 골목"></canvas>
+      <div class="toasts" id="toasts" aria-live="polite"></div>
+    </section>
+
+    <section class="panel">
+      <nav class="tabs" role="tablist">
+        <button class="tab on" data-tab="stalls" role="tab">가게</button>
+        <button class="tab" data-tab="alley" role="tab">골목</button>
+        <button class="tab" data-tab="move" role="tab">새 골목<i class="badge" id="moveBadge" hidden></i></button>
+        <button class="tab" data-tab="book" role="tab">수첩<i class="badge" id="bookBadge" hidden></i></button>
+        <button class="amount" id="amountBtn" aria-label="한 번에 올릴 맛 단계">×1</button>
+      </nav>
+      <div class="list" id="list"></div>
+    </section>
+
+    <div class="modal" id="modal" hidden>
+      <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+    </div>
+  </main>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

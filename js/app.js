@@ -163,6 +163,12 @@ function act(name, arg) {
     takeOffer(arg); return true;
   } else if (name === 'share') {
     share(); return true;
+  } else if (name === 'quest') {
+    ok = claimErrand(Number(arg)); refresh(); return ok;
+  } else if (name === 'questall') {
+    ok = claimErrands(); if (!ok) sfx.deny(); return ok;
+  } else if (name === 'swap') {
+    swapErrand(Number(arg)); return true;
   } else if (name === 'tale') {
     const [id, k] = String(arg).split('|');
     openTale(person(id, Number(k))); return true;
@@ -289,7 +295,8 @@ function showTale(P, n, again = false) {
         save(); refresh();
         if (got.keepsake || got.present) { showKeepsake(P, got.reward); return; }
         sfx.goal(); scene.cheer();
-        toast(`${P.T.who}의 이야기 ${chapterName(P, n)} · +${C.fmt(got.reward)}`, 'gold');
+        if (Ads.ready) bonus({ title: `${P.T.who}의 이야기 ${chapterName(P, n)}`, value: got.reward, place: 'tale', times: 2, lines: ['이야기를 들어 준 값이에요.'] });
+        else toast(`${P.T.who}의 이야기 ${chapterName(P, n)} · +${C.fmt(got.reward)}`, 'gold');
       } }],
     });
   };
@@ -414,7 +421,40 @@ const AD_OFFERS = {
     can: () => g.boostCd > 0 && g.boost <= 0,
     run: () => { C.rechargeBoost(g); toast('확성기 충전 완료! 호객을 눌러요', 'gold'); },
   },
+  cap: {
+    name: '병뚜껑 뽑기', mark: '뚜',
+    desc: () => (C.capsLeft(g) > 0 ? `이 골목 병뚜껑 하나를 바로 · 남은 ${C.capsLeft(g)}개` : '이 골목 병뚜껑은 다 모았어요'),
+    can: () => C.capsLeft(g) > 0,
+    run: () => { const cap = C.rollCap(g, true); if (cap) { sfx.find(); listKey = ''; toast(`${C.alleyOf(g).name.replace(' 골목', '')} ${CAP_TIER[cap.tier]} 병뚜껑!${cap.set ? ' 세 개 다 모음' : ''}`, 'gold'); } },
+  },
 };
+
+// The day's errands: taking the pay for one, the prize for all three, and trading one away for an ad.
+function claimErrand(i) {
+  const q = g.quest.list[i], reward = C.claimQuest(g, i);
+  if (!reward) return false;
+  sfx.goal(); scene.cheer(); listKey = ''; save();
+  toast(`${C.MISSIONS[q.id].name} 완료 · +${C.fmt(reward)}`, 'gold');
+  if (C.questAllReady(g)) scene.say('오늘 할 일을 다 했어요!', 3.6);
+  return true;
+}
+function claimErrands() {
+  const reward = C.claimQuestAll(g);
+  if (!reward) return false;
+  sfx.goal(); scene.cheer(2); listKey = ''; save(); refresh();
+  bonus({ title: '오늘 할 일 끝!', value: reward, place: 'quest', times: 2, stamp: '참', lines: ['세 가지를 모두 해냈어요. 내일은 새 할 일이 와요.'] });
+  return true;
+}
+async function swapErrand(i) {
+  const day = today(), q = g.quest.list[i];
+  if (!q || q.done || C.adLeft(g, 'swap', day) <= 0) { sfx.deny(); return; }
+  if (!(await watch('swap'))) return;
+  const next = C.swapQuest(g, i);
+  if (!next) return;
+  C.countAd(g, 'swap', day);
+  sfx.buy(); listKey = ''; save(); refresh();
+  toast(`할 일을 바꿨어요: ${C.MISSIONS[next.id].name}`);
+}
 async function takeOffer(key) {
   const o = AD_OFFERS[key], day = today();
   if (!o || C.adLeft(g, key, day) <= 0 || !o.can()) { sfx.deny(); return; }
@@ -678,6 +718,27 @@ function buildBook(list) {
   list.append(card);
   refs.daily = { btn, done, n: Math.min(inked, C.DAILY.length - 1) };
 
+  const todo = el('section', 'book');
+  const [th, qtag] = head('오늘의 할 일', '');
+  todo.append(th, el('p', 'book-note', `날마다 세 가지가 새로 와요. 하나에 수입 ${C.RULES.questSec / 60}분치, 다 하면 ${C.RULES.questAllSec / 60}분치를 더 받아요.`));
+  refs.quests = C.quests(g, day).map((q, i) => {
+    const line = el('article', 'card up quest'), info = el('div', 'info'), title = el('div', 'title'), sub = el('div', 'sub'), bar = el('div', 'qbar'), fill = el('i', '');
+    title.append(el('b', '', C.MISSIONS[q.id].name));
+    bar.append(fill);
+    info.append(title, bar, sub);
+    const buy = buyButton('main tale', 'quest', i);
+    let swap = null;
+    if (Ads.ready && !q.done) { swap = el('button', 'swap', '바꾸기'); swap.dataset.act = 'swap'; swap.dataset.arg = i; title.append(swap); }
+    line.append(el('div', `ico qmark${q.done ? ' done' : ''}`, q.done ? '참' : String(i + 1)), info, buy.b);
+    todo.append(line);
+    return { i, sub, fill, buy, swap };
+  });
+  const qall = el('button', 'btn wide');
+  qall.dataset.act = 'questall';
+  todo.append(qall);
+  list.append(todo);
+  refs.qtag = qtag; refs.qall = qall;
+
   if (Ads.ready) {
     const box = el('section', 'book');
     box.append(head('오늘의 덤', Ads.test ? '시험용 광고' : '광고 보고 받기')[0]);
@@ -763,12 +824,27 @@ function updateBook() {
     r.buy.cost.textContent = left > 0 ? `오늘 ${left}번 남음` : '내일 다시';
     r.buy.b.classList.toggle('poor', left <= 0 || !o.can());
   }
+  for (const r of refs.quests) {
+    const q = g.quest.list[r.i];
+    if (!q) continue;
+    const need = C.MISSIONS[q.id].n, n = q.done ? need : C.questCount(g, q), ready = C.questReady(g, q);
+    r.fill.style.width = `${(n / need) * 100}%`;
+    r.sub.textContent = q.done ? '다 했어요' : `${n}/${need}`;
+    r.buy.lbl.textContent = q.done ? '받음' : '받기';
+    r.buy.cost.textContent = q.done ? '' : `+${C.fmt(C.questValue(g))}`;
+    r.buy.b.classList.toggle('poor', !ready);
+    r.buy.b.classList.toggle('seen', !ready);
+    if (r.swap) r.swap.hidden = C.adLeft(g, 'swap', day) <= 0;
+  }
+  refs.qtag.textContent = `${g.quest.list.filter((q) => q.done).length}/${C.QUESTS}`;
+  refs.qall.textContent = g.quest.all ? '오늘 할 일을 다 했어요' : `세 가지 다 하면 +${C.fmt(C.questAllValue(g))}`;
+  refs.qall.className = `btn wide ${C.questAllReady(g) ? 'primary' : 'poor'}`;
   refs.count.textContent = `${g.found.length}/${C.FINDS.length} · 수입 +${pct(C.findMult(g) - 1)}`;
 }
 
 function refreshList() {
   const key = tab === 'stalls' ? `s:${g.alley}:${g.stalls.map((s) => (s.open ? 1 : 0)).join('')}`
-    : tab === 'book' ? `book:${g.found.length}:${g.daily.day}:${today()}:${Ads.ready}:${g.alley}:${C.storyReady(g)}${C.sideReady(g, 0)}${C.sideReady(g, 1)}:${Object.values(g.story).join('')}:${Object.values(g.side).join('')}:${g.caps.length}` : `${tab}:${g.alley}`;
+    : tab === 'book' ? `book:${g.quest.day}${g.quest.list.map((q) => q.id + (q.done ? 1 : 0)).join('')}${g.quest.all}:${g.found.length}:${g.daily.day}:${today()}:${Ads.ready}:${g.alley}:${C.storyReady(g)}${C.sideReady(g, 0)}${C.sideReady(g, 1)}:${Object.values(g.story).join('')}:${Object.values(g.side).join('')}:${g.caps.length}` : `${tab}:${g.alley}`;
   const list = $('list');
   if (key !== listKey) {
     listKey = key;
@@ -782,9 +858,10 @@ function refreshList() {
 // ---------- the top of the screen ----------
 
 function refresh() {
+  C.quests(g, today());
   $('coins').textContent = C.fmt(g.coins);
   $('rate').textContent = `초당 ${fmtRate(C.estimateRate(g))}${g.promo > 0 ? ` · 2배 ${Math.floor(g.promo / 60)}:${String(Math.floor(g.promo % 60)).padStart(2, '0')}` : ''}`;
-  $('bookBadge').hidden = C.dailyDone(g, today()) && !newFind && !anyTale();
+  $('bookBadge').hidden = C.dailyDone(g, today()) && !newFind && !anyTale() && !g.quest.list.some((q) => C.questReady(g, q)) && !C.questAllReady(g);
   $('rumorText').textContent = `소문 ×${C.rumorMult(g).toFixed(2)}`;
   $('rumorChip').hidden = g.rumor === 0 && !C.canMove(g);
   $('moveBadge').hidden = !C.canMove(g);
@@ -822,7 +899,7 @@ function runButton(b) {
 $('list').addEventListener('pointerdown', (e) => {
   const b = e.target.closest('[data-act]');
   stopRepeat();
-  if (!b || ['move', 'open', 'daily', 'ad', 'share', 'tale'].includes(b.dataset.act)) return;
+  if (!b || ['move', 'open', 'daily', 'ad', 'share', 'tale', 'quest', 'questall', 'swap'].includes(b.dataset.act)) return;
   repeat = { b, x: e.clientX, y: e.clientY, held: false, timer: 0, loop: 0 };
   repeat.timer = setTimeout(() => {
     if (!repeat) return;

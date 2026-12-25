@@ -45,6 +45,7 @@ export const RULES = {
   promoSec: 600, promoMax: 1800, promoMult: 2, // flyers: income doubled for a while
   snackSec: 1200,                              // a late-night delivery: this much income at once
   dailyMin: 200,
+  questSec: 480, questAllSec: 1200,  // an errand pays 8 minutes of income; all three, 20 more
   storySec: 90, storyMin: 150,      // reading a chapter of an alley's story pays this much income
   keepPer: 0.03,                    // each keepsake: income +3% for good
   sidePay: 0.6,                     // a neighbour's chapter pays this share of a main chapter
@@ -75,7 +76,18 @@ export const FINDS = [
 export const DAILY = [5, 10, 15, 20, 30, 45, 90];
 
 // Rewarded-ad offers and how many times a day each may be taken.
-export const AD_LIMITS = { promo: 6, snack: 4, boost: 8 };
+export const AD_LIMITS = { promo: 6, snack: 4, boost: 8, swap: 2, cap: 3 };
+
+// The day's errands: three of these are drawn each day. `stat` is the running count they watch.
+export const MISSIONS = {
+  served: { stat: 'served', n: 150, name: '손님 150명 대접하기' },
+  taps: { stat: 'taps', n: 40, name: '가게 40번 거들기' },
+  boosts: { stat: 'boosts', n: 3, name: '호객 3번 하기' },
+  gifts: { stat: 'gifts', n: 2, name: '보따리 2개 풀기' },
+  vip: { stat: 'vip', n: 3, name: '금빛 손님 3명 맞기' },
+  bus: { stat: 'bus', n: 1, name: '관광버스 맞이하기' },
+};
+export const QUESTS = 3;
 
 // Alley-wide upgrades.
 export const UPS = {
@@ -200,6 +212,7 @@ export function newGame(seed = (Math.random() * 2 ** 32) >>> 0) {
     caps: [],                          // bottle caps held, by capId
     daily: { day: '', streak: 0 },     // the last day stamped ("2026-12-24"), and how many days in a row
     ad: { day: '', n: {} },            // rewarded offers taken on that day
+    quest: { day: '', list: [], all: false },   // the day's errands: [{ id, base, done }], and whether the prize for all was taken
     stats: { served: 0, vip: 0, lost: 0, taps: 0, bus: 0, boosts: 0, earnedRun: 0, earnedTotal: 0, prestiges: 0, play: 0, rare: 0, gifts: 0, ads: 0 },
   };
   g.busIn = RULES.busGapMin;
@@ -535,9 +548,10 @@ export function readSide(g, k) {
 
 // Called when a bundle is opened. Only caps of this alley not yet held can turn up, the rarer the
 // later; returns the cap's id and tier, or null when the bundle held none.
-export function rollCap(g) {
+export const capsLeft = (g) => [0, 1, 2].filter((t) => !g.caps.includes(capId(alleyOf(g).id, t))).length;
+export function rollCap(g, sure = false) {
   const here = alleyOf(g).id, left = [0, 1, 2].filter((t) => !g.caps.includes(capId(here, t)));
-  if (!left.length || rnd(g) >= RULES.capChance) return null;
+  if (!left.length || (!sure && rnd(g) >= RULES.capChance)) return null;
   const total = left.reduce((sum, t) => sum + RULES.capOdds[t], 0);
   let r = rnd(g) * total, tier = left[left.length - 1];
   for (const t of left) { r -= RULES.capOdds[t]; if (r < 0) { tier = t; break; } }
@@ -583,6 +597,49 @@ export function adLeft(g, key, day) {
   const used = g.ad.day === day ? g.ad.n[key] || 0 : 0;
   return Math.max(0, (AD_LIMITS[key] || 0) - used);
 }
+// ---------- the day's errands ----------
+
+function dayHash(day) { let h = 2166136261; for (const ch of String(day)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0; return h; }
+// Makes sure the list is the one for `day`: the same three for everybody on the same day, counted from now.
+export function quests(g, day) {
+  if (!day || g.quest.day === day) return g.quest.list;
+  const ids = Object.keys(MISSIONS);
+  let h = dayHash(day);
+  for (let i = ids.length - 1; i > 0; i--) { h = (Math.imul(h, 1664525) + 1013904223) >>> 0; const j = h % (i + 1); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+  g.quest = { day, list: ids.slice(0, QUESTS).map((id) => ({ id, base: g.stats[MISSIONS[id].stat], done: false })), all: false };
+  return g.quest.list;
+}
+export const questCount = (g, q) => Math.max(0, Math.min(MISSIONS[q.id].n, g.stats[MISSIONS[q.id].stat] - q.base));
+export const questReady = (g, q) => !q.done && questCount(g, q) >= MISSIONS[q.id].n;
+export const questValue = (g) => Math.ceil(Math.max(RULES.dailyMin, baseRate(g) * RULES.questSec));
+export const questAllValue = (g) => Math.ceil(Math.max(RULES.dailyMin, baseRate(g) * RULES.questAllSec));
+export function claimQuest(g, i) {
+  const q = g.quest.list[i];
+  if (!q || !questReady(g, q)) return 0;
+  const reward = questValue(g);
+  q.done = true;
+  addCoins(g, reward);
+  return reward;
+}
+export const questAllReady = (g) => !g.quest.all && g.quest.list.length === QUESTS && g.quest.list.every((q) => q.done);
+export function claimQuestAll(g) {
+  if (!questAllReady(g)) return 0;
+  const reward = questAllValue(g);
+  g.quest.all = true;
+  addCoins(g, reward);
+  return reward;
+}
+// Trades an errand not yet finished for one that is not on the list. Returns the new one, or null.
+export function swapQuest(g, i) {
+  const q = g.quest.list[i];
+  if (!q || q.done) return null;
+  const free = Object.keys(MISSIONS).filter((id) => !g.quest.list.some((x) => x.id === id));
+  if (!free.length) return null;
+  const id = free[Math.floor(rnd(g) * free.length)];
+  g.quest.list[i] = { id, base: g.stats[MISSIONS[id].stat], done: false };
+  return g.quest.list[i];
+}
+
 export function countAd(g, key, day) {
   if (g.ad.day !== day) g.ad = { day, n: {} };
   g.ad.n[key] = (g.ad.n[key] || 0) + 1;
@@ -613,6 +670,7 @@ export function moveAlley(g) {
   fresh.busIn = RULES.busGapMin * (alleyAt(fresh.alley).trait === 'bus' ? alleyAt(fresh.alley).by : 1);
   fresh.ups.night = g.ups.night;     // the night staff come along
   fresh.story = g.story; fresh.side = g.side; fresh.caps = g.caps;
+  fresh.quest = g.quest;
   fresh.found = g.found; fresh.daily = g.daily; fresh.ad = g.ad; fresh.promo = g.promo; fresh.giftIn = g.giftIn;
   fresh.stats = { ...g.stats, earnedRun: 0, prestiges: g.stats.prestiges + 1 };
   fresh.goalBase = fresh.stats.served;
@@ -724,6 +782,7 @@ export function serialize(g) {
     bus: null, busLeft: 0, gift: null,
     story: { ...g.story }, side: { ...g.side }, caps: [...g.caps],
     found: [...g.found], daily: { ...g.daily }, ad: { day: g.ad.day, n: { ...g.ad.n } },
+    quest: { day: g.quest.day, all: g.quest.all, list: g.quest.list.map((q) => ({ ...q })) },
   };
 }
 
@@ -760,6 +819,10 @@ export function deserialize(data) {
   for (const a of ALLEYS) for (let t = 0; t < CAPS; t++) if (Array.isArray(data.caps) && data.caps.includes(capId(a.id, t))) g.caps.push(capId(a.id, t));
   g.daily = { day: text(data.daily?.day), streak: Math.max(0, Math.floor(num(data.daily?.streak, 0))) };
   g.ad = { day: text(data.ad?.day), n: {} };
+  const ql = Array.isArray(data.quest?.list) ? data.quest.list.filter((q) => q && MISSIONS[q.id]).slice(0, QUESTS) : [];
+  if (ql.length === QUESTS && new Set(ql.map((q) => q.id)).size === QUESTS) {
+    g.quest = { day: text(data.quest.day), all: !!data.quest.all, list: ql.map((q) => ({ id: q.id, base: Math.max(0, num(q.base, 0)), done: !!q.done })) };
+  }
   for (const key of Object.keys(AD_LIMITS)) g.ad.n[key] = Math.max(0, Math.floor(num(data.ad?.n?.[key], 0)));
   return g;
 }

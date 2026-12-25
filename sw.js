@@ -1,6 +1,6 @@
 // Offline support. Always tries the network first (so an update shows up at once)
 // and falls back to the saved copy when there is no connection.
-const CACHE = 'bukjeok-v7';
+const CACHE = 'bukjeok-v8';
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 const FILES = [
   './',

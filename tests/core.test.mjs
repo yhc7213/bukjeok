@@ -543,3 +543,43 @@ test('bundles give each alley\'s three caps once, and the caps outlast a move an
   const odd = C.deserialize({ v: C.VERSION, seed: 1, stalls: [], caps: ['moon:0', 'moon:0', 'nowhere:9'], side: { 'moon-a': 9, x: 1 } });
   assert.deepEqual([odd.caps, odd.side], [['moon:0'], { 'moon-a': 2 }]);
 });
+
+// ---------- the day's errands ----------
+
+test('three errands a day, counted from when they are handed out, paid once each and once for all', () => {
+  const g = fresh(7);
+  g.stats.served = 500; g.stats.taps = 90;
+  const list = C.quests(g, '2026-12-25');
+  assert.equal(list.length, C.QUESTS);
+  assert.equal(new Set(list.map((q) => q.id)).size, C.QUESTS);
+  assert.deepEqual(C.quests(C.newGame(99), '2026-12-25').map((q) => q.id), list.map((q) => q.id), 'the same errands for everybody that day');
+  assert.equal(C.quests(g, '2026-12-25'), list, 'asked again the same day, nothing changes');
+  assert.ok(list.every((q) => C.questCount(g, q) === 0), 'what was done before does not count');
+  assert.equal(C.claimQuest(g, 0), 0);
+  for (const q of list) g.stats[C.MISSIONS[q.id].stat] += C.MISSIONS[q.id].n;
+  const before = g.coins;
+  assert.ok(C.claimQuest(g, 0) > 0);
+  assert.equal(C.claimQuest(g, 0), 0, 'paid once');
+  assert.equal(C.swapQuest(g, 0), null, 'a finished errand is not traded');
+  assert.equal(C.claimQuestAll(g), 0);
+  const swapped = C.swapQuest(g, 1);
+  assert.ok(swapped && g.quest.list.filter((q) => q.id === swapped.id).length === 1);
+  assert.equal(C.questCount(g, swapped), 0);
+  g.stats[C.MISSIONS[swapped.id].stat] += C.MISSIONS[swapped.id].n;
+  C.claimQuest(g, 1); C.claimQuest(g, 2);
+  assert.ok(C.claimQuestAll(g) > 0);
+  assert.equal(C.claimQuestAll(g), 0);
+  const back = C.deserialize(JSON.parse(JSON.stringify(C.serialize(g))));
+  assert.deepEqual(back.quest, g.quest);
+  assert.notEqual(C.quests(back, '2026-12-26'), list);
+  assert.equal(back.quest.all, false);
+  assert.equal(C.deserialize({ v: C.VERSION, seed: 1, stalls: [], quest: { day: 'x', list: [{ id: 'nope' }] } }).quest.list.length, 0);
+});
+
+test('a sure draw gives a cap of this alley until none are left', () => {
+  const g = fresh(8);
+  assert.equal(C.capsLeft(g), 3);
+  for (let k = 0; k < 3; k++) assert.ok(C.rollCap(g, true));
+  assert.equal(C.capsLeft(g), 0);
+  assert.equal(C.rollCap(g, true), null);
+});
